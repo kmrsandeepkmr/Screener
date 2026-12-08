@@ -21,8 +21,14 @@ import pandas as pd, requests, yfinance as yf
 PORT = int(os.environ.get("PORT", 8000))  # hosting services set PORT
 REFRESH_SECS = 30  # seconds between scans during market hours
 EMA_FAST, EMA_SLOW = 5, 9  # EMA periods
+MIN_MOVE = 1.0     # bullish needs >= +1% since open, bearish <= -1%
+MIN_PRICE = 30     # ignore stocks priced below this (Rs)
+MAX_GAP = 5.0      # ignore stocks that gapped more than this % at the open
+SKIP_MINUTES = 15  # no scanning in the first N minutes after the 9:15 open
+SCORE_MOVE_CAP = 5.0  # % since open that earns the full move points (40)
+SCORE_GAP_CAP = 1.0   # % beyond the slow EMA that earns the full EMA points (30)
 CANDIDATES = 10  # strongest candidates per side, per universe (keeps Upstox API usage within limits)
-CLOSED_CANDLES = True  # True: EMA and the price-vs-EMA test use only fully closed candles (Upstox mode)
+CLOSED_CANDLES = True  # default for the page switch: True = EMA test uses only fully closed candles (Upstox mode), False = live price
 UA = {"User-Agent": "Mozilla/5.0"}
 N500_URL = "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv"
 FNO_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"
@@ -54,11 +60,25 @@ def universe():
     return sorted(n500 | fno), fno, n500
 
 STATE = {"res": {"busy": True, "bull": [], "bear": [], "n": 0, "err": ""}}
-CFG = {"tf": "3m", "tol": 0.5}
+CFG = {"tf": "1m", "tol": 0.3, "rank": "open", "closed": CLOSED_CANDLES}
 WAKE = threading.Event()
 LOCK = threading.Lock()
 
-def scan(tf, tol):
+def score(move, off, gap, tol):
+    """0-100 strength: 40 move since open + 30 closeness to day high/low + 30 distance beyond slow EMA.
+    move/gap are in the trade direction (positive = good); off = % away from day high (bull) or low (bear)."""
+    a = min(max(move, 0) / SCORE_MOVE_CAP, 1) * 40
+    b = (1 - min(off / tol, 1)) * 30 if tol > 0 else 30
+    c = min(max(gap, 0) / SCORE_GAP_CAP, 1) * 30
+    return round(a + b + c)
+
+def bull_ok(ltp, dh, op, tol):
+    return dh <= tol and (ltp / op - 1) * 100 >= MIN_MOVE
+
+def bear_ok(ltp, dl, op, tol):
+    return dl <= tol and (ltp / op - 1) * 100 <= -MIN_MOVE
+
+def scan(tf, tol, rank="open", closed=True):
     if tf == "3m":  # Yahoo has no 3-minute candles
         tf = "5m"
     syms, fno, n500 = universe()
@@ -77,6 +97,7 @@ def scan(tf, tol):
             ltp = float(c.iloc[-1])
             if daily:
                 hi, lo, prev = float(d["High"].iloc[-1]), float(d["Low"].iloc[-1]), float(c.iloc[-2])
+                op = float(d["Open"].iloc[-1])
             else:
                 days = d.index.date
                 m = days == days[-1]
@@ -84,18 +105,23 @@ def scan(tf, tol):
                     continue
                 t = d[m]
                 hi, lo, prev = float(t["High"].max()), float(t["Low"].min()), float(c[~m].iloc[-1])
+                op = float(t["Open"].iloc[0])
+            if ltp < MIN_PRICE or abs(op / prev - 1) * 100 > MAX_GAP:
+                continue
             n += 1
-            row = dict(s=s, fno=s in fno, n5=s in n500, ltp=round(ltp, 2), chg=round((ltp / prev - 1) * 100, 2),
+            row = dict(s=s, fno=s in fno, n5=s in n500, ltp=round(ltp, 2), chg=round((ltp / prev - 1) * 100, 2), cho=round((ltp / op - 1) * 100, 2),
                        dh=round((hi - ltp) / hi * 100, 2), dl=round((ltp - lo) / lo * 100, 2),
                        ef=round(ef, 2), es=round(es, 2), hi=round(hi, 2), lo=round(lo, 2))
-            if row["dh"] <= tol and ltp > ef and ltp > es:
+            if bull_ok(ltp, row["dh"], op, tol) and ltp > ef and ltp > es:
+                row["score"] = score(row["cho"], row["dh"], (ltp / es - 1) * 100, tol)
                 bull.append(row)
-            if row["dl"] <= tol and ltp < ef and ltp < es:
+            if bear_ok(ltp, row["dl"], op, tol) and ltp < ef and ltp < es:
+                row["score"] = score(-row["cho"], row["dl"], (1 - ltp / es) * 100, tol)
                 bear.append(row)
         except Exception:
             continue
-    bull.sort(key=lambda r: -r["chg"])
-    bear.sort(key=lambda r: r["chg"])
+    bull.sort(key=lambda r: -r["cho" if rank == "open" else "chg"])
+    bear.sort(key=lambda r: r["cho" if rank == "open" else "chg"])
     return bull, bear, n
 
 
@@ -152,7 +178,7 @@ def get(url, H, **kw):
     r.raise_for_status()
     return r.json()
 
-def scan_upstox(tf, tol):
+def scan_upstox(tf, tol, rank="open", closed=True):
     H = {"Authorization": "Bearer " + get_token(), "Accept": "application/json"}
     syms, fno, n500 = universe()
     keys = instrument_keys()
@@ -179,9 +205,12 @@ def scan_upstox(tf, tol):
         prev = pv.get("cp") or (v.get("prev_ohlc") or {}).get("close")
         if not (ltp and hi and lo and prev):
             continue
+        op = lv.get("open") or prev
+        if ltp < MIN_PRICE or abs(op / prev - 1) * 100 > MAX_GAP:
+            continue
         dh, dl = (hi - ltp) / hi * 100, (ltp - lo) / lo * 100
-        if dh <= tol or dl <= tol:
-            cands.append((s, ltp, hi, lo, prev, dh, dl))
+        if bull_ok(ltp, dh, op, tol) or bear_ok(ltp, dl, op, tol):
+            cands.append((s, ltp, hi, lo, prev, dh, dl, op))
     n = len(quotes)
     if n and not any((v.get("live_ohlc") or {}).get("high") for v in quotes.values()):
         raise RuntimeError("Unexpected Upstox OHLC response: " + str(next(iter(quotes.values())))[:300])
@@ -189,8 +218,9 @@ def scan_upstox(tf, tol):
         raise RuntimeError("Upstox gave no previous close: " + str(next(iter(prevs.values()), {}))[:300])
     # Keep API usage low: candles only for the strongest candidates per side, per universe
     keep = set()
-    for col, desc in ((5, True), (6, False)):
-        pool = sorted((c for c in cands if c[col] <= tol), key=lambda c: c[1] / c[4], reverse=desc)
+    for side, desc in (("bull", True), ("bear", False)):
+        ok = (lambda c: bull_ok(c[1], c[5], c[7], tol)) if side == "bull" else (lambda c: bear_ok(c[1], c[6], c[7], tol))
+        pool = sorted((c for c in cands if ok(c)), key=lambda c: c[1] / (c[7] if rank == "open" else c[4]), reverse=desc)
         for flag in (fno, n500):
             keep.update(c[0] for c in [c for c in pool if c[0] in flag][:CANDIDATES])
     cands = [c for c in cands if c[0] in keep]
@@ -200,7 +230,7 @@ def scan_upstox(tf, tol):
         try:
             d = get(f"{UPX}/v3/historical-candle/intraday/{quote(keys[c[0]], safe='')}/minutes/{iv}", H)
             cs = d["data"]["candles"][::-1]
-            if CLOSED_CANDLES:  # drop the candle that is still forming
+            if closed:  # drop the candle that is still forming
                 cut = ist_now() - timedelta(minutes=iv)
                 cs = [x for x in cs if pd.Timestamp(x[0]) <= cut]
             cl = pd.Series([x[4] for x in cs])
@@ -215,26 +245,28 @@ def scan_upstox(tf, tol):
     with ThreadPoolExecutor(8) as ex:
         emas = list(ex.map(ema, cands))
     bull, bear = [], []
-    for (s, ltp, hi, lo, prev, dh, dl), e in zip(cands, emas):
+    for (s, ltp, hi, lo, prev, dh, dl, op), e in zip(cands, emas):
         if not e:
             continue
         ef, es = float(e[0]), float(e[1])
-        px = float(e[2]) if CLOSED_CANDLES else ltp  # price compared with the EMAs
-        row = dict(s=s, fno=s in fno, n5=s in n500, ltp=round(ltp, 2), chg=round((ltp / prev - 1) * 100, 2),
+        px = float(e[2]) if closed else ltp  # price compared with the EMAs
+        row = dict(s=s, fno=s in fno, n5=s in n500, ltp=round(ltp, 2), chg=round((ltp / prev - 1) * 100, 2), cho=round((ltp / op - 1) * 100, 2),
                    dh=round(dh, 2), dl=round(dl, 2), ef=round(ef, 2), es=round(es, 2), hi=hi, lo=lo)
-        if dh <= tol and px > ef and px > es:
+        if bull_ok(ltp, dh, op, tol) and px > ef and px > es:
+            row["score"] = score(row["cho"], dh, (px / es - 1) * 100, tol)
             bull.append(row)
-        if dl <= tol and px < ef and px < es:
+        if bear_ok(ltp, dl, op, tol) and px < ef and px < es:
+            row["score"] = score(-row["cho"], dl, (1 - px / es) * 100, tol)
             bear.append(row)
-    bull.sort(key=lambda r: -r["chg"])
-    bear.sort(key=lambda r: r["chg"])
+    bull.sort(key=lambda r: -r["cho" if rank == "open" else "chg"])
+    bear.sort(key=lambda r: r["cho" if rank == "open" else "chg"])
     return bull, bear, n
 
 def use_upstox(tf):
     return bool(get_token()) and tf != "1d"
 
-def scan_any(tf, tol):
-    return scan_upstox(tf, tol) if use_upstox(tf) else scan(tf, tol)
+def scan_any(tf, tol, rank="open", closed=True):
+    return scan_upstox(tf, tol, rank, closed) if use_upstox(tf) else scan(tf, tol, rank, closed)
 
 def lan_ip():
     import socket
@@ -255,10 +287,49 @@ def market_open():
     t = ist_now()
     return t.weekday() < 5 and (9, 15) <= (t.hour, t.minute) <= (15, 35)
 
+SEEN = {"date": "", "cfg": None, "bull": {}, "bear": {}}
+SEEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seen_today.json")
+
+def update_seen(bull, bear, cfg):
+    """Remember every stock that qualified today, with the time it first appeared."""
+    t = ist_now()
+    key = [cfg["tf"], cfg["tol"], cfg["closed"]]
+    if SEEN["date"] != t.date().isoformat() or SEEN["cfg"] != key:  # new day or new candle/tolerance: start fresh
+        SEEN.update(date=t.date().isoformat(), cfg=key, bull={}, bear={})
+    now = t.strftime("%H:%M:%S")
+    for side, rows in (("bull", bull), ("bear", bear)):
+        for r in rows:
+            e = SEEN[side].get(r["s"])
+            if e is None:
+                SEEN[side][r["s"]] = dict(s=r["s"], fno=r["fno"], n5=r["n5"], t0=now, p0=r["ltp"], t1=now, p1=r["ltp"])
+            else:
+                e["t1"], e["p1"] = now, r["ltp"]
+    try:
+        json.dump(SEEN, open(SEEN_FILE, "w"))
+    except Exception:
+        pass
+
+def seen_view():
+    live = {k: {r["s"] for r in STATE["res"].get(k, [])} for k in ("bull", "bear")}
+    return {k: sorted(({**e, "live": e["s"] in live[k]} for e in SEEN[k].values()), key=lambda e: e["t0"])
+            for k in ("bull", "bear")}
+
+def in_skip_window():
+    t = ist_now()
+    m = t.hour * 60 + t.minute - (9 * 60 + 15)
+    return t.weekday() < 5 and 0 <= m < SKIP_MINUTES
+
 def worker():
     while True:
         with LOCK:
             cfg = dict(CFG)
+        if in_skip_window():
+            STATE["res"] = dict(busy=False, bull=[], bear=[], n=0, err="", cfg=cfg,
+                                ts=ist_now().strftime("%H:%M:%S") + " IST", src="Upstox", fast=EMA_FAST, slow=EMA_SLOW,
+                                note=f"First {SKIP_MINUTES} minutes skipped - scanning starts at 9:30 IST")
+            WAKE.wait(30)
+            WAKE.clear()
+            continue
         STATE["res"]["busy"] = True
         try:
             bull, bear, n = scan_any(**cfg)
@@ -266,6 +337,8 @@ def worker():
                                 ts=ist_now().strftime("%H:%M:%S") + " IST",
                                 src="Upstox" if use_upstox(cfg["tf"]) else "Yahoo (delayed)",
                                 fast=EMA_FAST, slow=EMA_SLOW)
+            if market_open():
+                update_seen(bull, bear, cfg)
         except Exception as e:
             STATE["res"] = dict(busy=False, bull=[], bear=[], n=0, err=str(e), cfg=cfg)
         WAKE.wait(REFRESH_SECS if market_open() else 600)
@@ -294,46 +367,57 @@ tr:last-child td{border-bottom:0}.g{color:var(--g)}.r{color:var(--r)}
 small{display:block;color:var(--mut);font-size:11px;margin-top:2px}
 </style></head><body>
 <h1>NSE Live Screener</h1>
-<div class="seg"><button id="t_fno" class="on">F&amp;O</button><button id="t_n5">Nifty 500</button></div>
+<div class="seg"><button id="t_fno" class="on">F&amp;O</button><button id="t_n5">Nifty 500</button><button id="t_top">Top 10</button><button id="t_seen">Seen</button></div>
 <div class="bar">
-<div><label>Candle</label><select id="tf"><option>1m</option><option selected>3m</option><option>5m</option><option>15m</option><option>1h</option><option value="1d">1d</option></select></div>
-<div><label>Near high/low %</label><input id="tol" type="number" step="0.1" value="0.5"></div>
+<div><label>Candle</label><select id="tf"><option selected>1m</option><option>3m</option><option>5m</option><option>15m</option><option>1h</option><option value="1d">1d</option></select></div>
+<div><label>Near high/low %</label><input id="tol" type="number" step="0.1" value="0.3"></div>
 <div><label>&nbsp;</label><button class="go" id="now">Refresh now</button></div>
 </div>
+<div class="bar" style="margin-top:8px"><div><label>Rank &amp; shortlist by</label><select id="rank"><option value="open" selected>Move since today's open</option><option value="close">Move vs previous close</option></select></div><div><label>Trend test uses</label><select id="cd"><option value="1" selected>Closed candle</option><option value="0">Live price</option></select></div></div>
 <div class="st" id="st">Loading...</div>
-<h2 class="g">Top 5 Bullish</h2><div class="w"><table id="bull"></table></div>
-<h2 class="r">Top 5 Bearish</h2><div class="w"><table id="bear"></table></div>
+<h2 class="g" id="hb">Top 5 Bullish</h2><div class="w"><table id="bull"></table></div>
+<h2 class="r" id="hr">Top 5 Bearish</h2><div class="w"><table id="bear"></table></div>
 <script>
 const $=id=>document.getElementById(id);
 let tab="fno",D=null,timer=null;
 function tbl(el,rows,bull){
-  let h="<tr><th>Stock</th><th>LTP</th><th>Chg %</th><th>"+(bull?"Off high %":"Off low %")+"</th></tr>";
+  let h="<tr><th>Stock</th><th>Chg %</th><th>Open %</th><th>"+(bull?"Off high %":"Off low %")+"</th></tr>";
   if(!rows.length)h+='<tr><td colspan="4" style="text-align:center;color:var(--mut)">No stocks match right now</td></tr>';
-  rows.forEach(r=>{h+=`<tr><td>${r.s}<small>EMA ${D.fast}/${D.slow}: ${r.ef} / ${r.es}</small></td><td>${r.ltp}</td><td class="${r.chg>=0?"g":"r"}">${r.chg>0?"+":""}${r.chg}</td><td>${bull?r.dh:r.dl}</td></tr>`});
+  const cl=v=>v>=0?"g":"r",sg=v=>(v>0?"+":"")+v;
+  rows.forEach(r=>{h+=`<tr><td>${r.s}<small>Score ${r.score} | LTP ${r.ltp} | EMA ${D.fast}/${D.slow}: ${r.ef} / ${r.es}</small></td><td class="${cl(r.chg)}">${sg(r.chg)}</td><td class="${cl(r.cho)}">${sg(r.cho)}</td><td>${bull?r.dh:r.dl}</td></tr>`});
+  el.innerHTML=h;
+}
+function seenTbl(el,rows){
+  let h="<tr><th>Stock</th><th>First seen</th><th>Price then</th><th>Now</th></tr>";
+  if(!rows.length)h+='<tr><td colspan="4" style="text-align:center;color:var(--mut)">Nothing has qualified yet today</td></tr>';
+  rows.forEach(r=>{h+=`<tr><td>${r.s}<small>${r.fno?"F&amp;O | ":""}last seen ${r.t1}</small></td><td>${r.t0}</td><td>${r.p0}</td><td>${r.live?'<span class="g">Live '+r.p1+'</span>':'Dropped ('+r.p1+')'}</td></tr>`});
   el.innerHTML=h;
 }
 function render(){
   if(!D)return;
+  const T=tab==="seen"?["Seen today - bullish","Seen today - bearish"]:tab==="top"?["Top 10 bullish by strength","Top 10 bearish by strength"]:["Top 5 Bullish","Top 5 Bearish"];
+  $("hb").textContent=T[0];$("hr").textContent=T[1];
+  if(tab==="seen"){const z=D.seen||{bull:[],bear:[]};seenTbl($("bull"),z.bull);seenTbl($("bear"),z.bear);return}
+  if(tab==="top"){const by=(x,y)=>y.score-x.score;tbl($("bull"),D.bull.slice().sort(by).slice(0,10),true);tbl($("bear"),D.bear.slice().sort(by).slice(0,10),false);return}
   const k=tab==="fno"?"fno":"n5";
   tbl($("bull"),D.bull.filter(x=>x[k]).slice(0,5),true);
   tbl($("bear"),D.bear.filter(x=>x[k]).slice(0,5),false);
 }
 async function load(now){
   clearTimeout(timer);
-  const tf=$("tf").value,tol=parseFloat($("tol").value)||0.5;
+  const tf=$("tf").value,tol=parseFloat($("tol").value)||0.3,rank=$("rank").value,cd=$("cd").value;
   let busy=true;
   try{
-    D=await (await fetch(`/api/scan?tf=${tf}&tol=${tol}${now?"&now=1":""}`)).json();
-    const stale=!D.cfg||D.cfg.tf!==tf||D.cfg.tol!==tol;
+    D=await (await fetch(`/api/scan?tf=${tf}&tol=${tol}&rank=${rank}&closed=${cd}${now?"&now=1":""}`)).json();
+    const stale=!D.cfg||D.cfg.tf!==tf||D.cfg.tol!==tol||D.cfg.rank!==rank||(D.cfg.closed?"1":"0")!==cd;
     busy=D.busy||stale;
     if(!stale)render();
-    $("st").textContent=D.err?("Error: "+D.err):busy?"Scanning, this can take a minute...":`Updated ${D.ts} | ${D.n} stocks scanned | ${D.src} | auto-refresh every 30 sec`;
+    $("st").textContent=D.err?("Error: "+D.err):D.note?D.note:busy?"Scanning, this can take a minute...":`Updated ${D.ts} | ${D.n} stocks scanned | ${D.src} | auto-refresh every 30 sec`;
   }catch(e){$("st").textContent="Server not reachable"}
   timer=setTimeout(()=>load(false),busy?5000:15000);
 }
-$("t_fno").onclick=()=>{tab="fno";$("t_fno").className="on";$("t_n5").className="";render()};
-$("t_n5").onclick=()=>{tab="n5";$("t_n5").className="on";$("t_fno").className="";render()};
-$("tf").onchange=()=>load(false);$("tol").onchange=()=>load(false);$("now").onclick=()=>load(true);
+["fno","n5","top","seen"].forEach(k=>{$("t_"+k).onclick=()=>{tab=k;["fno","n5","top","seen"].forEach(j=>{$("t_"+j).className=j===k?"on":""});render()}});
+$("tf").onchange=()=>load(false);$("tol").onchange=()=>load(false);$("rank").onchange=()=>load(false);$("cd").onchange=()=>load(false);$("now").onclick=()=>load(true);
 load(false);
 </script></body></html>
 """
@@ -345,19 +429,23 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/api/scan":
             q = parse_qs(u.query)
-            tf = q.get("tf", ["3m"])[0]
+            tf = q.get("tf", ["1m"])[0]
             try:
-                tol = float(q.get("tol", ["0.5"])[0])
+                tol = float(q.get("tol", ["0.3"])[0])
             except ValueError:
-                tol = 0.5
+                tol = 0.3
             if tf not in ("1m", "3m", "5m", "15m", "1h", "1d"):
-                tf = "3m"
+                tf = "1m"
+            rank = q.get("rank", ["open"])[0]
+            if rank not in ("close", "open"):
+                rank = "open"
+            closed = q.get("closed", ["1" if CLOSED_CANDLES else "0"])[0] != "0"
             with LOCK:
-                changed = CFG["tf"] != tf or CFG["tol"] != tol
-                CFG.update(tf=tf, tol=tol)
+                changed = CFG["tf"] != tf or CFG["tol"] != tol or CFG["rank"] != rank or CFG["closed"] != closed
+                CFG.update(tf=tf, tol=tol, rank=rank, closed=closed)
             if changed or q.get("now"):
                 WAKE.set()
-            body, ct = json.dumps(STATE["res"]).encode(), "application/json"
+            body, ct = json.dumps({**STATE["res"], "seen": seen_view()}).encode(), "application/json"
         else:
             body, ct = PAGE.encode(), "text/html; charset=utf-8"
         self.send_response(200)
@@ -370,6 +458,10 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "login":
         login()
         sys.exit()
+    try:
+        SEEN.update(json.load(open(SEEN_FILE)))
+    except Exception:
+        pass
     threading.Thread(target=worker, daemon=True).start()
     print(f"On this computer: http://localhost:{PORT}")
     print(f"On your phone (same Wi-Fi): http://{lan_ip()}:{PORT}")
