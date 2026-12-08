@@ -28,7 +28,7 @@ SKIP_MINUTES = 15  # no scanning in the first N minutes after the 9:15 open
 SCORE_MOVE_CAP = 5.0  # % since open that earns the full move points (40)
 SCORE_GAP_CAP = 1.0   # % beyond the slow EMA that earns the full EMA points (30)
 CANDIDATES = 10  # strongest candidates per side, per universe (keeps Upstox API usage within limits)
-CLOSED_CANDLES = True  # default for the page switch: True = EMA test uses only fully closed candles (Upstox mode), False = live price
+CLOSED_CANDLES = False  # default for the page switch: True = EMA test uses only fully closed candles (Upstox mode), False = live price
 UA = {"User-Agent": "Mozilla/5.0"}
 N500_URL = "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv"
 FNO_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"
@@ -373,7 +373,7 @@ small{display:block;color:var(--mut);font-size:11px;margin-top:2px}
 <div><label>Near high/low %</label><input id="tol" type="number" step="0.1" value="0.3"></div>
 <div><label>&nbsp;</label><button class="go" id="now">Refresh now</button></div>
 </div>
-<div class="bar" style="margin-top:8px"><div><label>Rank &amp; shortlist by</label><select id="rank"><option value="open" selected>Move since today's open</option><option value="close">Move vs previous close</option></select></div><div><label>Trend test uses</label><select id="cd"><option value="1" selected>Closed candle</option><option value="0">Live price</option></select></div></div>
+<div class="bar" style="margin-top:8px"><div><label>Rank &amp; shortlist by</label><select id="rank"><option value="open" selected>Move since today's open</option><option value="close">Move vs previous close</option></select></div><div><label>Trend test uses</label><select id="cd"><option value="1">Closed candle</option><option value="0" selected>Live price</option></select></div></div>
 <div class="st" id="st">Loading...</div>
 <h2 class="g" id="hb">Top 5 Bullish</h2><div class="w"><table id="bull"></table></div>
 <h2 class="r" id="hr">Top 5 Bearish</h2><div class="w"><table id="bear"></table></div>
