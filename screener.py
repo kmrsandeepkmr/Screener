@@ -54,11 +54,13 @@ def universe():
     return sorted(n500 | fno), fno, n500
 
 STATE = {"res": {"busy": True, "bull": [], "bear": [], "n": 0, "err": ""}}
-CFG = {"tf": "1m", "tol": 0.5}
+CFG = {"tf": "3m", "tol": 0.5}
 WAKE = threading.Event()
 LOCK = threading.Lock()
 
 def scan(tf, tol):
+    if tf == "3m":  # Yahoo has no 3-minute candles
+        tf = "5m"
     syms, fno, n500 = universe()
     daily = tf == "1d"
     df = yf.download([s + ".NS" for s in syms], period="6mo" if daily else "5d", interval=tf,
@@ -193,7 +195,7 @@ def scan_upstox(tf, tol):
             keep.update(c[0] for c in [c for c in pool if c[0] in flag][:CANDIDATES])
     cands = [c for c in cands if c[0] in keep]
     # 2) Candles for EMA only for stocks already near their day high/low
-    iv = {"1m": 1, "5m": 5, "15m": 15, "1h": 60}[tf]
+    iv = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "1h": 60}[tf]
     def ema(c):
         try:
             d = get(f"{UPX}/v3/historical-candle/intraday/{quote(keys[c[0]], safe='')}/minutes/{iv}", H)
@@ -294,7 +296,7 @@ small{display:block;color:var(--mut);font-size:11px;margin-top:2px}
 <h1>NSE Live Screener</h1>
 <div class="seg"><button id="t_fno" class="on">F&amp;O</button><button id="t_n5">Nifty 500</button></div>
 <div class="bar">
-<div><label>Candle</label><select id="tf"><option selected>1m</option><option>5m</option><option>15m</option><option>1h</option><option value="1d">1d</option></select></div>
+<div><label>Candle</label><select id="tf"><option>1m</option><option selected>3m</option><option>5m</option><option>15m</option><option>1h</option><option value="1d">1d</option></select></div>
 <div><label>Near high/low %</label><input id="tol" type="number" step="0.1" value="0.5"></div>
 <div><label>&nbsp;</label><button class="go" id="now">Refresh now</button></div>
 </div>
@@ -343,13 +345,13 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/api/scan":
             q = parse_qs(u.query)
-            tf = q.get("tf", ["1m"])[0]
+            tf = q.get("tf", ["3m"])[0]
             try:
                 tol = float(q.get("tol", ["0.5"])[0])
             except ValueError:
                 tol = 0.5
-            if tf not in ("1m", "5m", "15m", "1h", "1d"):
-                tf = "1m"
+            if tf not in ("1m", "3m", "5m", "15m", "1h", "1d"):
+                tf = "3m"
             with LOCK:
                 changed = CFG["tf"] != tf or CFG["tol"] != tol
                 CFG.update(tf=tf, tol=tol)
