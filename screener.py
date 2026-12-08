@@ -13,12 +13,15 @@ Bearish: price at/near day low  AND price < EMA9 and EMA21  (sorted by day chg %
 import io, json, os, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import pandas as pd, requests, yfinance as yf
 
 PORT = int(os.environ.get("PORT", 8000))  # hosting services set PORT
-REFRESH_SECS = 1800  # 30 minutes
+REFRESH_SECS = 30  # seconds between scans during market hours
+CANDIDATES = 10  # strongest candidates per side, per universe (keeps Upstox API usage within limits)
+CLOSED_CANDLES = True  # True: EMA and the price-vs-EMA test use only fully closed candles (Upstox mode)
 UA = {"User-Agent": "Mozilla/5.0"}
 N500_URL = "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv"
 FNO_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"
@@ -66,8 +69,8 @@ def scan(tf, tol):
             if len(d) < 22:
                 continue
             c = d["Close"]
-            e9 = float(c.ewm(span=9, adjust=False).mean().iloc[-1])
-            e21 = float(c.ewm(span=21, adjust=False).mean().iloc[-1])
+            e9 = float(c.ewm(span=5, adjust=False).mean().iloc[-1])
+            e21 = float(c.ewm(span=9, adjust=False).mean().iloc[-1])
             ltp = float(c.iloc[-1])
             if daily:
                 hi, lo, prev = float(d["High"].iloc[-1]), float(d["Low"].iloc[-1]), float(c.iloc[-2])
@@ -171,15 +174,27 @@ def scan_upstox(tf, tol):
     n = len(quotes)
     if n and not cands and not any((v.get("prev_ohlc") for v in quotes.values())):
         raise RuntimeError("Unexpected Upstox response format (no prev_ohlc).")
+    # Keep API usage low: candles only for the strongest candidates per side, per universe
+    keep = set()
+    for col, desc in ((5, True), (6, False)):
+        pool = sorted((c for c in cands if c[col] <= tol), key=lambda c: c[1] / c[4], reverse=desc)
+        for flag in (fno, n500):
+            keep.update(c[0] for c in [c for c in pool if c[0] in flag][:CANDIDATES])
+    cands = [c for c in cands if c[0] in keep]
     # 2) Candles for EMA only for stocks already near their day high/low
     iv = {"1m": 1, "5m": 5, "15m": 15, "1h": 60}[tf]
     def ema(c):
         try:
             d = get(f"{UPX}/v3/historical-candle/intraday/{quote(keys[c[0]], safe='')}/minutes/{iv}", H)
-            cl = pd.Series([x[4] for x in d["data"]["candles"][::-1]])
+            cs = d["data"]["candles"][::-1]
+            if CLOSED_CANDLES:  # drop the candle that is still forming
+                cut = ist_now() - timedelta(minutes=iv)
+                cs = [x for x in cs if pd.Timestamp(x[0]) <= cut]
+            cl = pd.Series([x[4] for x in cs])
             if len(cl) < 3:
                 return None
-            return cl.ewm(span=9, adjust=False).mean().iloc[-1], cl.ewm(span=21, adjust=False).mean().iloc[-1]
+            return (cl.ewm(span=5, adjust=False).mean().iloc[-1],
+                    cl.ewm(span=9, adjust=False).mean().iloc[-1], cl.iloc[-1])
         except RuntimeError:
             raise
         except Exception:
@@ -191,11 +206,12 @@ def scan_upstox(tf, tol):
         if not e:
             continue
         e9, e21 = float(e[0]), float(e[1])
+        px = float(e[2]) if CLOSED_CANDLES else ltp  # price compared with the EMAs
         row = dict(s=s, fno=s in fno, n5=s in n500, ltp=round(ltp, 2), chg=round((ltp / prev - 1) * 100, 2),
                    dh=round(dh, 2), dl=round(dl, 2), e9=round(e9, 2), e21=round(e21, 2), hi=hi, lo=lo)
-        if dh <= tol and ltp > e9 and ltp > e21:
+        if dh <= tol and px > e9 and px > e21:
             bull.append(row)
-        if dl <= tol and ltp < e9 and ltp < e21:
+        if dl <= tol and px < e9 and px < e21:
             bear.append(row)
     bull.sort(key=lambda r: -r["chg"])
     bear.sort(key=lambda r: r["chg"])
@@ -218,6 +234,14 @@ def lan_ip():
     except Exception:
         return "your-computer-ip"
 
+def ist_now():
+    from datetime import datetime, timezone, timedelta
+    return datetime.now(timezone(timedelta(hours=5, minutes=30)))
+
+def market_open():
+    t = ist_now()
+    return t.weekday() < 5 and (9, 15) <= (t.hour, t.minute) <= (15, 35)
+
 def worker():
     while True:
         with LOCK:
@@ -226,11 +250,11 @@ def worker():
         try:
             bull, bear, n = scan_any(**cfg)
             STATE["res"] = dict(busy=False, bull=bull, bear=bear, n=n, err="", cfg=cfg,
-                                ts=time.strftime("%H:%M:%S"),
+                                ts=ist_now().strftime("%H:%M:%S") + " IST",
                                 src="Upstox" if use_upstox(cfg["tf"]) else "Yahoo (delayed)")
         except Exception as e:
             STATE["res"] = dict(busy=False, bull=[], bear=[], n=0, err=str(e), cfg=cfg)
-        WAKE.wait(REFRESH_SECS)
+        WAKE.wait(REFRESH_SECS if market_open() else 600)
         WAKE.clear()
 
 PAGE = r"""<!doctype html><html><head><meta charset="utf-8">
@@ -271,7 +295,7 @@ let tab="fno",D=null,timer=null;
 function tbl(el,rows,bull){
   let h="<tr><th>Stock</th><th>LTP</th><th>Chg %</th><th>"+(bull?"Off high %":"Off low %")+"</th></tr>";
   if(!rows.length)h+='<tr><td colspan="4" style="text-align:center;color:var(--mut)">No stocks match right now</td></tr>';
-  rows.forEach(r=>{h+=`<tr><td>${r.s}<small>EMA ${r.e9} / ${r.e21}</small></td><td>${r.ltp}</td><td class="${r.chg>=0?"g":"r"}">${r.chg>0?"+":""}${r.chg}</td><td>${bull?r.dh:r.dl}</td></tr>`});
+  rows.forEach(r=>{h+=`<tr><td>${r.s}<small>EMA 5/9: ${r.e9} / ${r.e21}</small></td><td>${r.ltp}</td><td class="${r.chg>=0?"g":"r"}">${r.chg>0?"+":""}${r.chg}</td><td>${bull?r.dh:r.dl}</td></tr>`});
   el.innerHTML=h;
 }
 function render(){
@@ -289,9 +313,9 @@ async function load(now){
     const stale=!D.cfg||D.cfg.tf!==tf||D.cfg.tol!==tol;
     busy=D.busy||stale;
     if(!stale)render();
-    $("st").textContent=D.err?("Error: "+D.err):busy?"Scanning, this can take a minute...":`Updated ${D.ts} | ${D.n} stocks scanned | ${D.src} | auto-refresh every 30 min`;
+    $("st").textContent=D.err?("Error: "+D.err):busy?"Scanning, this can take a minute...":`Updated ${D.ts} | ${D.n} stocks scanned | ${D.src} | auto-refresh every 30 sec`;
   }catch(e){$("st").textContent="Server not reachable"}
-  timer=setTimeout(()=>load(false),busy?5000:60000);
+  timer=setTimeout(()=>load(false),busy?5000:15000);
 }
 $("t_fno").onclick=()=>{tab="fno";$("t_fno").className="on";$("t_n5").className="";render()};
 $("t_n5").onclick=()=>{tab="n5";$("t_n5").className="on";$("t_fno").className="";render()};
