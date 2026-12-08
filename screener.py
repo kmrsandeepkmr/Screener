@@ -7,8 +7,8 @@ Upstox live data (optional; a 1-year read-only Analytics Token works: set UPSTOX
       run `python screener.py login` once each day, then start normally. Without a token it uses Yahoo.
 Open: http://localhost:8000  (phone: http://<computer-ip>:8000 on same Wi-Fi)
 
-Bullish: price at/near day high AND price > EMA9 and EMA21  (sorted by day chg % high->low)
-Bearish: price at/near day low  AND price < EMA9 and EMA21  (sorted by day chg % low->high)
+Bullish: price at/near day high AND price > EMA5 and EMA9 (sorted by day chg % high->low)
+Bearish: price at/near day low  AND price < EMA5 and EMA9  (sorted by day chg % low->high)
 """
 import io, json, os, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
