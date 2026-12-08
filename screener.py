@@ -7,8 +7,8 @@ Upstox live data (optional; a 1-year read-only Analytics Token works: set UPSTOX
       run `python screener.py login` once each day, then start normally. Without a token it uses Yahoo.
 Open: http://localhost:8000  (phone: http://<computer-ip>:8000 on same Wi-Fi)
 
-Bullish: price at/near day high AND price > EMA5 and EMA9 (sorted by day chg % high->low)
-Bearish: price at/near day low  AND price < EMA5 and EMA9  (sorted by day chg % low->high)
+Bullish: price at/near day high AND price > fast and slow EMA (5 and 9)  (sorted by day chg % high->low)
+Bearish: price at/near day low  AND price < fast and slow EMA (5 and 9)  (sorted by day chg % low->high)
 """
 import io, json, os, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +20,7 @@ import pandas as pd, requests, yfinance as yf
 
 PORT = int(os.environ.get("PORT", 8000))  # hosting services set PORT
 REFRESH_SECS = 30  # seconds between scans during market hours
+EMA_FAST, EMA_SLOW = 5, 9  # EMA periods
 CANDIDATES = 10  # strongest candidates per side, per universe (keeps Upstox API usage within limits)
 CLOSED_CANDLES = True  # True: EMA and the price-vs-EMA test use only fully closed candles (Upstox mode)
 UA = {"User-Agent": "Mozilla/5.0"}
@@ -69,8 +70,8 @@ def scan(tf, tol):
             if len(d) < 22:
                 continue
             c = d["Close"]
-            e9 = float(c.ewm(span=5, adjust=False).mean().iloc[-1])
-            e21 = float(c.ewm(span=9, adjust=False).mean().iloc[-1])
+            ef = float(c.ewm(span=EMA_FAST, adjust=False).mean().iloc[-1])
+            es = float(c.ewm(span=EMA_SLOW, adjust=False).mean().iloc[-1])
             ltp = float(c.iloc[-1])
             if daily:
                 hi, lo, prev = float(d["High"].iloc[-1]), float(d["Low"].iloc[-1]), float(c.iloc[-2])
@@ -84,10 +85,10 @@ def scan(tf, tol):
             n += 1
             row = dict(s=s, fno=s in fno, n5=s in n500, ltp=round(ltp, 2), chg=round((ltp / prev - 1) * 100, 2),
                        dh=round((hi - ltp) / hi * 100, 2), dl=round((ltp - lo) / lo * 100, 2),
-                       e9=round(e9, 2), e21=round(e21, 2), hi=round(hi, 2), lo=round(lo, 2))
-            if row["dh"] <= tol and ltp > e9 and ltp > e21:
+                       ef=round(ef, 2), es=round(es, 2), hi=round(hi, 2), lo=round(lo, 2))
+            if row["dh"] <= tol and ltp > ef and ltp > es:
                 bull.append(row)
-            if row["dl"] <= tol and ltp < e9 and ltp < e21:
+            if row["dl"] <= tol and ltp < ef and ltp < es:
                 bear.append(row)
         except Exception:
             continue
@@ -193,8 +194,8 @@ def scan_upstox(tf, tol):
             cl = pd.Series([x[4] for x in cs])
             if len(cl) < 3:
                 return None
-            return (cl.ewm(span=5, adjust=False).mean().iloc[-1],
-                    cl.ewm(span=9, adjust=False).mean().iloc[-1], cl.iloc[-1])
+            return (cl.ewm(span=EMA_FAST, adjust=False).mean().iloc[-1],
+                    cl.ewm(span=EMA_SLOW, adjust=False).mean().iloc[-1], cl.iloc[-1])
         except RuntimeError:
             raise
         except Exception:
@@ -205,13 +206,13 @@ def scan_upstox(tf, tol):
     for (s, ltp, hi, lo, prev, dh, dl), e in zip(cands, emas):
         if not e:
             continue
-        e9, e21 = float(e[0]), float(e[1])
+        ef, es = float(e[0]), float(e[1])
         px = float(e[2]) if CLOSED_CANDLES else ltp  # price compared with the EMAs
         row = dict(s=s, fno=s in fno, n5=s in n500, ltp=round(ltp, 2), chg=round((ltp / prev - 1) * 100, 2),
-                   dh=round(dh, 2), dl=round(dl, 2), e9=round(e9, 2), e21=round(e21, 2), hi=hi, lo=lo)
-        if dh <= tol and px > e9 and px > e21:
+                   dh=round(dh, 2), dl=round(dl, 2), ef=round(ef, 2), es=round(es, 2), hi=hi, lo=lo)
+        if dh <= tol and px > ef and px > es:
             bull.append(row)
-        if dl <= tol and px < e9 and px < e21:
+        if dl <= tol and px < ef and px < es:
             bear.append(row)
     bull.sort(key=lambda r: -r["chg"])
     bear.sort(key=lambda r: r["chg"])
@@ -251,7 +252,8 @@ def worker():
             bull, bear, n = scan_any(**cfg)
             STATE["res"] = dict(busy=False, bull=bull, bear=bear, n=n, err="", cfg=cfg,
                                 ts=ist_now().strftime("%H:%M:%S") + " IST",
-                                src="Upstox" if use_upstox(cfg["tf"]) else "Yahoo (delayed)")
+                                src="Upstox" if use_upstox(cfg["tf"]) else "Yahoo (delayed)",
+                                fast=EMA_FAST, slow=EMA_SLOW)
         except Exception as e:
             STATE["res"] = dict(busy=False, bull=[], bear=[], n=0, err=str(e), cfg=cfg)
         WAKE.wait(REFRESH_SECS if market_open() else 600)
@@ -295,7 +297,7 @@ let tab="fno",D=null,timer=null;
 function tbl(el,rows,bull){
   let h="<tr><th>Stock</th><th>LTP</th><th>Chg %</th><th>"+(bull?"Off high %":"Off low %")+"</th></tr>";
   if(!rows.length)h+='<tr><td colspan="4" style="text-align:center;color:var(--mut)">No stocks match right now</td></tr>';
-  rows.forEach(r=>{h+=`<tr><td>${r.s}<small>EMA 5/9: ${r.e9} / ${r.e21}</small></td><td>${r.ltp}</td><td class="${r.chg>=0?"g":"r"}">${r.chg>0?"+":""}${r.chg}</td><td>${bull?r.dh:r.dl}</td></tr>`});
+  rows.forEach(r=>{h+=`<tr><td>${r.s}<small>EMA ${D.fast}/${D.slow}: ${r.ef} / ${r.es}</small></td><td>${r.ltp}</td><td class="${r.chg>=0?"g":"r"}">${r.chg>0?"+":""}${r.chg}</td><td>${bull?r.dh:r.dl}</td></tr>`});
   el.innerHTML=h;
 }
 function render(){
