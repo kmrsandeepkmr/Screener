@@ -157,24 +157,34 @@ def scan_upstox(tf, tol):
     rev = {v: k for k, v in keys.items()}
     syms = [s for s in syms if s in keys]
     # 1) One batched call per 100 stocks: LTP, day high/low, previous close
-    quotes = {}
-    for i in range(0, len(syms), 100):
-        d = get(UPX + "/v3/market-quote/ohlc", H, params={
-            "instrument_key": ",".join(keys[s] for s in syms[i:i + 100]), "interval": "1d"})
+    quotes, prevs = {}, {}
+    def sym_of(k, v):
+        return rev.get(v.get("instrument_token")) or k.split(":")[-1]
+    # Quotes in batches of 200: day high/low from OHLC, previous close ("cp") from LTP
+    for i in range(0, len(syms), 200):
+        ks = ",".join(keys[x] for x in syms[i:i + 200])
+        d = get(UPX + "/v3/market-quote/ohlc", H, params={"instrument_key": ks, "interval": "1d"})
         for k, v in (d.get("data") or {}).items():
-            quotes[rev.get(v.get("instrument_token")) or k.split(":")[-1]] = v
+            quotes[sym_of(k, v)] = v
+        d = get(UPX + "/v3/market-quote/ltp", H, params={"instrument_key": ks})
+        for k, v in (d.get("data") or {}).items():
+            prevs[sym_of(k, v)] = v
     cands = []
     for s, v in quotes.items():
-        lv, pv = v.get("live_ohlc") or {}, v.get("prev_ohlc") or {}
-        ltp, hi, lo, prev = lv.get("close"), lv.get("high"), lv.get("low"), pv.get("close")
+        lv, pv = v.get("live_ohlc") or {}, prevs.get(s) or {}
+        hi, lo = lv.get("high"), lv.get("low")
+        ltp = v.get("last_price") or pv.get("last_price") or lv.get("close")
+        prev = pv.get("cp") or (v.get("prev_ohlc") or {}).get("close")
         if not (ltp and hi and lo and prev):
             continue
         dh, dl = (hi - ltp) / hi * 100, (ltp - lo) / lo * 100
         if dh <= tol or dl <= tol:
             cands.append((s, ltp, hi, lo, prev, dh, dl))
     n = len(quotes)
-    if n and not cands and not any((v.get("prev_ohlc") for v in quotes.values())):
-        raise RuntimeError("Unexpected Upstox response format (no prev_ohlc).")
+    if n and not any((v.get("live_ohlc") or {}).get("high") for v in quotes.values()):
+        raise RuntimeError("Unexpected Upstox OHLC response: " + str(next(iter(quotes.values())))[:300])
+    if n and not any(p.get("cp") for p in prevs.values()) and not any(v.get("prev_ohlc") for v in quotes.values()):
+        raise RuntimeError("Upstox gave no previous close: " + str(next(iter(prevs.values()), {}))[:300])
     # Keep API usage low: candles only for the strongest candidates per side, per universe
     keep = set()
     for col, desc in ((5, True), (6, False)):
