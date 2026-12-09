@@ -24,7 +24,7 @@ EMA_FAST, EMA_SLOW = 5, 9  # EMA periods
 MIN_MOVE = 1.0     # bullish needs >= +1% since open, bearish <= -1%
 MIN_PRICE = 30     # ignore stocks priced below this (Rs)
 MAX_GAP = 5.0      # ignore stocks that gapped more than this % at the open
-SKIP_MINUTES = 15  # no scanning in the first N minutes after the 9:15 open
+SKIP_MINUTES = 10  # no scanning in the first N minutes after the 9:15 open
 SCORE_MOVE_CAP = 5.0  # % since open that earns the full move points (40)
 SCORE_GAP_CAP = 1.0   # % beyond the slow EMA that earns the full EMA points (30)
 CANDIDATES = 10  # strongest candidates per side, per universe (keeps Upstox API usage within limits)
