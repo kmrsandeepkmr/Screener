@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>One-Way Scanner</title>
+<style>
+:root{--bg:#0b0f14;--card:#141b24;--tx:#e6edf3;--mu:#8b98a5;--g:#22c55e;--r:#ef4444;--bd:#243040}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px system-ui,sans-serif;padding:10px}
+h1{font-size:17px;margin:4px 0 8px}h2{font-size:16px;margin:14px 0 2px;border-bottom:1px solid var(--bd);padding-bottom:4px}h3{font-size:14px;margin:8px 0 4px}
+.box{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;margin-bottom:10px}
+input,textarea,button{background:#0e141b;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px;font:inherit}
+input[type=text],input[type=password],textarea{width:100%}textarea{height:70px;margin-top:6px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px}
+.row label{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:2px}.row input{width:88px}
+button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
+.grid{display:grid;grid-template-columns:1fr;gap:10px}@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}}
+.st{color:var(--mu);font-size:12px;margin:4px 0}
+.c{border-left:4px solid var(--g);background:var(--card);border-radius:8px;padding:8px 10px;margin-bottom:8px}
+.c.bear{border-left-color:var(--r)}.top{display:flex;justify-content:space-between;align-items:baseline}
+.sym{font-weight:700;font-size:16px}.sc{font-weight:700}.bull .sc{color:var(--g)}.bear .sc{color:var(--r)}
+.m{color:var(--mu);font-size:12px;margin-top:3px}.empty{color:var(--mu);padding:8px}
+</style></head><body>
+<h1>One-Way Intraday Scanner</h1>
+<div class="box">
+<input type="password" id="tok" placeholder="Upstox access token (stays in this browser only)">
+<details><summary class="st">Nifty 500 symbol list <span id="n5cnt"></span></summary>
+<div class="row"><button class="s" id="ld5">Auto-load from NSE</button></div>
+<textarea id="n5" placeholder="If auto-load fails, paste Nifty 500 symbols here, comma or line separated"></textarea></details>
+<div class="row"><label style="width:100%">Stock list file (only if the status asks for it)<input type="file" id="instf" style="width:100%"></label></div>
+<div class="row">
+<label>Near high/low %<input id="tol" type="number" step="0.1" value="0.3"></label>
+<label>Min move from open %<input id="mv" type="number" step="0.1" value="1.5"></label>
+<label>Max gap %<input id="gap" type="number" step="0.5" value="5"></label>
+<label>Min price<input id="minp" type="number" value="30"></label>
+<label>Show top<input id="topn" type="number" value="5"></label>
+</div>
+<div class="row">
+<button id="go">Scan now</button>
+<label style="flex-direction:row;align-items:center"><input type="checkbox" id="auto" checked style="width:auto"> auto 30s</label>
+<label style="flex-direction:row;align-items:center"><input type="checkbox" id="anytime" style="width:auto"> ignore market hours</label>
+</div>
+<div class="st" id="status">Enter token and tap Scan now.</div>
+</div>
+<h2>F&amp;O stocks <span class="st" id="c_fno"></span></h2>
+<div class="grid"><div><h3>Bullish</h3><div id="fno_bull"></div></div><div><h3>Bearish</h3><div id="fno_bear"></div></div></div>
+<h2>Nifty 500 stocks <span class="st" id="c_n5"></span></h2>
+<div class="grid"><div><h3>Bullish</h3><div id="n5_bull"></div></div><div><h3>Bearish</h3><div id="n5_bear"></div></div></div>
+<script>
+const $=id=>document.getElementById(id);
+const LS={g:k=>{try{return localStorage.getItem(k)}catch(e){return null}},s:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+$("tok").value=LS.g("ow_tok")||"";$("n5").value=LS.g("ow_n5")||"";
+const parseList=t=>[...new Set(t.split(/[\s,;]+/).map(x=>x.trim().toUpperCase()).filter(Boolean))];
+const upd5=()=>{$("n5cnt").textContent="("+parseList($("n5").value).length+" symbols)"};upd5();$("n5").oninput=upd5;
+$("ld5").onclick=async()=>{
+  try{
+    const r=await fetch("https://archives.nseindia.com/content/indices/ind_nifty500list.csv");
+    if(!r.ok)throw 0;
+    const t=await r.text(),s=t.split(/\r?\n/).slice(1).map(l=>l.split(",")[2]).filter(Boolean);
+    if(s.length<300)throw 0;
+    $("n5").value=s.join(",");LS.s("ow_n5",$("n5").value);upd5();$("status").textContent="Loaded "+s.length+" Nifty 500 symbols.";
+  }catch(e){$("status").textContent="NSE blocked the download. Paste the Nifty 500 symbols into the box instead (one-time, it is saved)."}
+};
+const H=()=>({Authorization:"Bearer "+$("tok").value.trim(),Accept:"application/json"});
+async function jget(u){let r;try{r=await fetch(u,{headers:H()})}catch(e){throw new Error("Step 2 failed: browser blocked the call to api.upstox.com (CORS)")}if(!r.ok)throw new Error(r.status+" "+(await r.text()).slice(0,100));return r.json()}
+const ema=(a,p)=>{const k=2/(p+1);let e=a[0];return a.map((x,i)=>i?(e=x*k+e*(1-k)):e)};
+const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
+let INST=null;
+function buildInst(arr){
+  const eq={},fo=new Set();
+  for(const i of arr){
+    if(i.segment==="NSE_EQ"&&i.instrument_type==="EQ")eq[i.trading_symbol]=i.instrument_key;
+    else if(i.segment==="NSE_FO"&&i.underlying_symbol)fo.add(i.underlying_symbol);
+  }
+  INST={d:new Date().toDateString(),eq,fno:[...fo].filter(s=>eq[s])};LS.s("ow_inst",JSON.stringify(INST));return INST;
+}
+$("instf").onchange=async e=>{
+  try{
+    const f=e.target.files[0];if(!f)return;
+    const st=f.name.endsWith(".gz")?f.stream().pipeThrough(new DecompressionStream("gzip")):f.stream();
+    const inst=buildInst(await new Response(st).json());
+    $("status").textContent="Stock list loaded ("+inst.fno.length+" F&O stocks). Tap Scan now.";
+  }catch(err){$("status").textContent="Could not read that file. Use NSE.json.gz or NSE.json from Upstox."}
+};
+async function instruments(){
+  const day=new Date().toDateString();
+  if(INST&&INST.d===day)return INST;
+  let c=null;try{c=JSON.parse(LS.g("ow_inst")||"null")}catch(e){}
+  if(c&&c.d===day){INST=c;return c}
+  try{
+    $("status").textContent="Loading stock list (once a day)...";
+    const r=await fetch("https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz");
+    if(!r.ok)throw 0;
+    return buildInst(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).json());
+  }catch(e){
+    if(c){INST=c;return c}
+    throw new Error("Step 1 failed: the browser blocked the Upstox stock list download. Download NSE.json.gz from Upstox (assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz) and pick it in 'Stock list file' above");
+  }
+}
+function istMins(){const p=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hour12:false}).formatToParts(new Date());
+  return +p.find(x=>x.type==="hour").value*60+ +p.find(x=>x.type==="minute").value}
+const CC={};
+async function candles(key){
+  const t=Date.now();if(CC[key]&&t-CC[key].t<25000)return CC[key].c;
+  const d=await jget("https://api.upstox.com/v3/historical-candle/intraday/"+encodeURIComponent(key)+"/minutes/5");
+  const c=(d.data.candles||[]).slice().reverse();CC[key]={t,c};return c;
+}
+function analyze(c,side,q){
+  const s=side==="bull"?1:-1,cl=c.map(x=>x[4]),n=cl.length;if(n<4)return null;
+  const e5=ema(cl,5),e9=ema(cl,9),e21=ema(cl,21),l=n-1;
+  let pv=0,vv=0;c.forEach(x=>{pv+=(x[2]+x[3]+x[4])/3*x[5];vv+=x[5]});
+  const vwap=vv?pv/vv:cl[l],L=Math.min(12,n);let ok=0,br=0;
+  for(let i=n-L;i<n;i++){if(s*(cl[i]-e9[i])>0)ok++;if(s*(cl[i]-e21[i])<0)br++}
+  const pers=ok/L,px=q.ltp;
+  const stack=s*(e5[l]-e9[l])>0&&s*(e9[l]-e21[l])>0&&s*(px-e9[l])>0;
+  if(!stack||pers<0.8||br>0||s*(px-vwap)<0)return null;
+  const vr=avg(c.slice(-3).map(x=>x[5]))/(avg(c.slice(0,-3).map(x=>x[5]))||1);
+  const spread=Math.abs(e5[l]-e21[l])/px*100;
+  const score=Math.min(Math.abs(q.mv)/4,1)*25+pers*20+Math.max(0,1-q.dist/0.5)*15+Math.min(spread/1,1)*15+Math.min(vr/2,1)*15+10;
+  return{score:Math.round(score),pers:Math.round(pers*100),vr:vr.toFixed(1),spread:spread.toFixed(2)};
+}
+function card(r,side){
+  return `<div class="c ${side}"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${r.a.score}</span></div>
+  <div>₹${r.ltp.toFixed(2)} · ${r.mv>0?"+":""}${r.mv.toFixed(2)}% from open · day ${r.chg>0?"+":""}${r.chg.toFixed(2)}%</div>
+  <div class="m">EMA 5/9/21 stacked · ${r.a.pers}% of last candles on trend side · ${r.dist.toFixed(2)}% from day ${side==="bull"?"high":"low"} · EMA spread ${r.a.spread}% · volume ${r.a.vr}x · ${side==="bull"?"above":"below"} VWAP${r.rs!==null?" · vs Nifty "+(r.rs>0?"+":"")+r.rs.toFixed(2)+"%":""}</div></div>`;
+}
+let busy=false;
+async function scan(){
+  if(busy)return;busy=true;
+  try{
+    const tok=$("tok").value.trim();if(!tok){$("status").textContent="Token needed.";return}
+    LS.s("ow_tok",tok);LS.s("ow_n5",$("n5").value);
+    const mins=istMins();
+    if(!$("anytime").checked&&(mins<570||mins>930)){$("status").textContent="Outside scan window (9:30–15:30 IST). First 15 minutes are skipped.";return}
+    const tol=+$("tol").value,minMv=+$("mv").value,maxGap=+$("gap").value,minP=+$("minp").value,topn=+$("topn").value||5;
+    const inst=await instruments(),eq=inst.eq;
+    const U={fno:new Set(inst.fno),n5:new Set(parseList($("n5").value).filter(s=>eq[s]))};
+    const syms=[...new Set([...U.fno,...U.n5])];
+    $("c_fno").textContent="("+U.fno.size+" scanned)";$("c_n5").textContent="("+U.n5.size+" scanned"+(U.n5.size?"":" – load the Nifty 500 list")+")";
+    $("status").textContent="Fetching quotes for "+syms.length+" stocks...";
+    const keys=syms.map(s=>eq[s]).concat(["NSE_INDEX|Nifty 50"]),q={};
+    for(let i=0;i<keys.length;i+=100){
+      const d=await jget("https://api.upstox.com/v2/market-quote/quotes?instrument_key="+encodeURIComponent(keys.slice(i,i+100).join(",")));
+      Object.assign(q,d.data||{});
+    }
+    let nifty=null;
+    for(const k in q)if(k.indexOf("NSE_INDEX")===0){const x=q[k];nifty=x.net_change/(x.last_price-x.net_change)*100}
+    const rows=[];
+    for(const k in q){
+      if(k.indexOf("NSE_INDEX")===0)continue;
+      const x=q[k],o=x.ohlc;if(!o)continue;
+      const prev=x.last_price-x.net_change,chg=x.net_change/prev*100,ltp=x.last_price;
+      const mv=(ltp-o.open)/o.open*100,gap=(o.open-prev)/prev*100;
+      if(ltp<minP||Math.abs(gap)>maxGap)continue;
+      rows.push({sym:k.split(":")[1],key:x.instrument_token,ltp,mv,chg,rs:nifty===null?null:chg-nifty,
+        dh:(o.high-ltp)/o.high*100,dl:(ltp-o.low)/o.low*100});
+    }
+    const run=async(list,side)=>{
+      const out=[];
+      for(const r of list){
+        try{const a=analyze(await candles(r.key),side,{ltp:r.ltp,mv:r.mv,dist:r.dist});if(a)out.push({...r,a})}catch(e){}
+      }
+      return out.sort((x,y)=>y.a.score-x.a.score).slice(0,topn);
+    };
+    $("status").textContent="Checking 5-minute trends...";
+    const jobs=[];
+    for(const u of ["fno","n5"]){
+      const pool=rows.filter(r=>U[u].has(r.sym));
+      const bc=pool.filter(r=>r.mv>=minMv&&r.dh<=tol&&(r.rs===null||r.rs>0)).sort((a,b)=>b.mv-a.mv).slice(0,10).map(r=>({...r,dist:r.dh}));
+      const sc=pool.filter(r=>r.mv<=-minMv&&r.dl<=tol&&(r.rs===null||r.rs<0)).sort((a,b)=>a.mv-b.mv).slice(0,10).map(r=>({...r,dist:r.dl}));
+      jobs.push([u,"bull",run(bc,"bull")],[u,"bear",run(sc,"bear")]);
+    }
+    for(const [u,side,p] of jobs){
+      const res=await p;
+      $(u+"_"+side).innerHTML=res.length?res.map(r=>card(r,side)).join(""):'<div class="empty">No clean one-way '+(side==="bull"?"bullish":"bearish")+' stocks right now.</div>';
+    }
+    $("status").textContent="Updated "+new Date().toLocaleTimeString()+" · "+rows.length+" stocks passed basic filters"+(nifty!==null?" · Nifty "+nifty.toFixed(2)+"%":"");
+  }catch(e){$("status").textContent="Error: "+e.message+" (\"Failed to fetch\" usually means the browser blocked the API call)"}
+  finally{busy=false}
+}
+$("go").onclick=scan;
+setInterval(()=>{if($("auto").checked&&$("tok").value.trim())scan()},30000);
+</script>
+</body></html>
