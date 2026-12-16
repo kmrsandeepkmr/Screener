@@ -38,11 +38,13 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label>Mid EMA<input id="em" type="number" value="9"></label>
 <label>Slow EMA<input id="es" type="number" value="21"></label>
 <label>Trend EMA*<input id="et" type="number" value="9"></label>
+<label>Candles on trend side (of 12)<input id="mc" type="number" min="1" max="12" value="10"></label>
+<label>Refresh (sec)<input id="ivl" type="number" min="15" value="60"></label>
 </div>
 <div class="st">*Trend EMA is used for the "10 of 12 candles" and "last 3 candles" checks. EMAs are warmed up with the previous session 5-minute candles.</div>
 <div class="row">
 <button id="go">Scan now</button>
-<label style="flex-direction:row;align-items:center"><input type="checkbox" id="auto" checked style="width:auto"> auto 30s</label>
+<label style="flex-direction:row;align-items:center"><input type="checkbox" id="auto" checked style="width:auto"> auto-refresh</label>
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="anytime" style="width:auto"> ignore market hours</label>
 </div>
 <div class="st" id="status">Enter token and tap Scan now.</div>
@@ -51,9 +53,12 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <div class="grid"><div><h3>Bullish</h3><div id="fno_bull"></div></div><div><h3>Bearish</h3><div id="fno_bear"></div></div></div>
 <h2>Nifty 500 stocks <span class="st" id="c_n5"></span></h2>
 <div class="grid"><div><h3>Bullish</h3><div id="n5_bull"></div></div><div><h3>Bearish</h3><div id="n5_bear"></div></div></div>
-<h2>First appeared today <span class="st" id="seencnt"></span> <button class="s" id="clrseen" style="padding:4px 8px;font-size:12px">Clear</button></h2>
+<h2>First appeared today <button class="s" id="clrseen" style="padding:4px 8px;font-size:12px">Clear</button></h2>
 <div class="st">Recorded only while this page is open and scanning (IST times).</div>
-<div id="seen"></div>
+<h3>F&amp;O stocks <span class="st" id="seencnt_fno"></span></h3>
+<div id="seen_fno"></div>
+<h3>Nifty 500 stocks <span class="st" id="seencnt_n5"></span></h3>
+<div id="seen_n5"></div>
 <script>
 const $=id=>document.getElementById(id);
 const LS={g:k=>{try{return localStorage.getItem(k)}catch(e){return null}},s:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
@@ -136,7 +141,7 @@ function analyze(c,side,q,wc){
   const pers=ok/L,px=q.ltp;
   const stack=s*(eF[l]-eM[l])>0&&s*(eM[l]-eS[l])>0&&s*(px-eT[l])>0;
   let rec=true;for(let i=Math.max(0,n-3);i<n;i++)if(s*(cl[i]-eT[i])<=0)rec=false;
-  if(!stack||pers<0.8||!rec||br>0||s*(px-vwap)<0)return null;
+  if(!stack||pers<Math.min(12,Math.max(1,+$("mc").value||10))/12-1e-9||!rec||br>0||s*(px-vwap)<0)return null;
   const vr=avg(c.slice(-3).map(x=>x[5]))/(avg(c.slice(0,-3).map(x=>x[5]))||1);
   const spread=Math.abs(eF[l]-eS[l])/px*100;
   const score=Math.min(Math.abs(q.mv)/4,1)*25+pers*20+Math.max(0,1-q.dist/0.5)*15+Math.min(spread/1,1)*15+Math.min(vr/2,1)*15+10;
@@ -145,14 +150,17 @@ function analyze(c,side,q,wc){
 function card(r,side){
   return `<div class="c ${side}"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${r.a.score}</span></div>
   <div>₹${r.ltp.toFixed(2)} · ${r.mv>0?"+":""}${r.mv.toFixed(2)}% from open · day ${r.chg>0?"+":""}${r.chg.toFixed(2)}%</div>
-  <div class="m">EMA ${periods().f}/${periods().m}/${periods().s} stacked · ${r.a.pers}% of last 12 candles on trend side, last 3 all on trend side · ${r.dist.toFixed(2)}% from day ${side==="bull"?"high":"low"} · EMA spread ${r.a.spread}% · volume ${r.a.vr}x · ${side==="bull"?"above":"below"} VWAP${r.rs!==null?" · vs Nifty "+(r.rs>0?"+":"")+r.rs.toFixed(2)+"%":""}</div></div>`;
+  <div class="m">EMA ${periods().f}/${periods().m}/${periods().s} stacked · ${r.a.pers}% of last 12 candles on trend side (min ${Math.min(12,Math.max(1,+$("mc").value||10))}), last 3 all on trend side · ${r.dist.toFixed(2)}% from day ${side==="bull"?"high":"low"} · EMA spread ${r.a.spread}% · volume ${r.a.vr}x · ${side==="bull"?"above":"below"} VWAP${r.rs!==null?" · vs Nifty "+(r.rs>0?"+":"")+r.rs.toFixed(2)+"%":""}</div></div>`;
 }
 function nowIST(){return new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date())}
 function loadSeen(){const d=new Date().toDateString();try{const c=JSON.parse(LS.g("ow_seen")||"null");if(c&&c.d===d)return c}catch(e){}return{d,items:{}}}
 function renderSeen(seen,live){
-  const a=Object.entries(seen.items).sort((x,y)=>y[1].ts-x[1].ts);
-  $("seencnt").textContent="("+a.length+")";
-  $("seen").innerHTML=a.length?a.map(([k,v])=>`<div class="c ${v.side}"><div class="top"><span class="sym">${v.sym}</span><span class="sc">${v.t}</span></div><div class="m">${v.u==="fno"?"F&O":"Nifty 500"} · ${v.side==="bull"?"Bullish":"Bearish"} · first seen at ₹${v.px.toFixed(2)}${live&&live.has(k)?" · still on list":""}</div></div>`).join(""):'<div class="empty">Nothing recorded yet today.</div>';
+  const all=Object.entries(seen.items).sort((x,y)=>y[1].ts-x[1].ts);
+  for(const u of ["fno","n5"]){
+    const a=all.filter(([k,v])=>v.u===u);
+    $("seencnt_"+u).textContent="("+a.length+")";
+    $("seen_"+u).innerHTML=a.length?a.map(([k,v])=>`<div class="c ${v.side}"><div class="top"><span class="sym">${v.sym}</span><span class="sc">${v.t}</span></div><div class="m">${v.side==="bull"?"Bullish":"Bearish"} · first seen at ₹${v.px.toFixed(2)}${live&&live.has(k)?" · still on list":""}</div></div>`).join(""):'<div class="empty">Nothing recorded yet today.</div>';
+  }
 }
 $("clrseen").onclick=()=>{LS.s("ow_seen",JSON.stringify({d:new Date().toDateString(),items:{}}));renderSeen(loadSeen(),null)};
 renderSeen(loadSeen(),null);
@@ -214,6 +222,6 @@ async function scan(){
   finally{busy=false}
 }
 $("go").onclick=scan;
-setInterval(()=>{if($("auto").checked&&$("tok").value.trim())scan()},30000);
+(function loop(){setTimeout(()=>{if($("auto").checked&&$("tok").value.trim())scan();loop()},Math.max(15,+$("ivl").value||60)*1000)})();
 </script>
 </body></html>
