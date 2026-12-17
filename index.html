@@ -33,7 +33,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <div class="row"><label style="width:100%">Stock list file (only if the status asks for it)<input type="file" id="instf" style="width:100%"></label></div>
 <div class="st" id="sstatus"></div>
 </div>
-<div class="tabs"><button id="tb_i">Intraday</button><button id="tb_n">9:20 Scan</button><button id="tb_s">Swing (4H)</button></div>
+<div class="tabs"><button id="tb_i">Intraday</button><button id="tb_n">9:20 Scan</button><button id="tb_b">Breakout</button><button id="tb_s">Swing (4H)</button></div>
 <div id="tab_i">
 <div class="box">
 <div class="row">
@@ -82,22 +82,43 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label>Min price<input id="ns_minp" type="number" value="50"></label>
 <label>Bullish: show top<input id="ns_topn" type="number" value="10"></label>
 </div>
-<div class="st">Bearish settings:</div>
-<div class="row">
-<label>Max % 1st candle low is below 2-day low<input id="ns_smax" type="number" step="0.1" value="1"></label>
-<label>Max 1st candle range % (high to low)<input id="ns_rmax" type="number" step="0.1" value="1"></label>
-<label>Bearish: show top<input id="ns_topb" type="number" value="5"></label>
-</div>
 <div class="row"><button id="ns_go">Scan now</button>
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="ns_any" style="width:auto"> ignore market hours</label></div>
 <div class="st" id="ns_status">Tap Scan now. For final results, scan after 9:25 AM IST, when the 2nd candle is complete.</div>
 <div class="st">Bullish: the 1st 5-minute candle is green and closes above the highest high of the previous 2 days by at least the min % and at most the max %; the 1st and 2nd candle closes are above the EMA; the 2nd candle high is no more than the set % above the 1st close and its low does not break the 1st candle low; the 1st candle volume is above the 2-day average.</div>
-<div class="st">Bearish: the 1st 5-minute candle is red, closes below the lowest low of the previous 2 days, and its low is no more than the set % below that level; the 1st and 2nd candle closes are below the EMA; the 2nd candle low is no more than the set % below the 1st close; and the 1st candle range (high to low) is no more than the set %.</div>
+
 </div>
 <h2>F&amp;O stocks <span class="st" id="ns_c_fno"></span></h2>
-<div class="grid"><div><h3>Bullish</h3><div id="ns_fno_bull"></div></div><div><h3>Bearish</h3><div id="ns_fno_bear"></div></div></div>
+<div id="ns_fno_bull"></div>
 <h2>Nifty 500 stocks <span class="st" id="ns_c_n5"></span></h2>
-<div class="grid"><div><h3>Bullish</h3><div id="ns_n5_bull"></div></div><div><h3>Bearish</h3><div id="ns_n5_bear"></div></div></div>
+<div id="ns_n5_bull"></div>
+</div>
+<div id="tab_b" class="sw" hidden>
+<div class="box">
+<div class="row">
+<label>Near day high/low within %<input id="bo_tol" type="number" step="0.1" value="0.5"></label>
+<label>EMA period<input id="bo_ema" type="number" value="5"></label>
+<label>Last candles on EMA side<input id="bo_n" type="number" min="1" max="6" value="3"></label>
+<label>Min price<input id="bo_minp" type="number" value="50"></label>
+<label>Show top (each list)<input id="bo_topn" type="number" value="10"></label>
+<label>Refresh (minutes)<input id="bo_ivl" type="number" min="1" value="5"></label>
+</div>
+<div class="row"><button id="bo_go">Scan now</button>
+<label style="flex-direction:row;align-items:center"><input type="checkbox" id="bo_auto" checked style="width:auto"> auto-refresh</label>
+<label style="flex-direction:row;align-items:center"><input type="checkbox" id="bo_any" style="width:auto"> ignore market hours</label></div>
+<div class="st" id="bo_status">Tap Scan now after 9:35 AM IST (it needs at least 4 completed 5-minute candles).</div>
+<div class="st">Bullish: the latest completed 5-minute candle closes above the highest high of all earlier candles today, and the last 3 candle closes are above the EMA. Bearish: the latest completed candle closes below the lowest low of all earlier candles today, and the last 3 candle closes are below the EMA. Signals only change when a 5-minute candle closes, so the page refreshes every 5 minutes.</div>
+</div>
+<h2>F&amp;O stocks <span class="st" id="bo_c_fno"></span></h2>
+<div class="grid"><div><h3>Bullish</h3><div id="bo_fno_bull"></div></div><div><h3>Bearish</h3><div id="bo_fno_bear"></div></div></div>
+<h2>Nifty 500 stocks <span class="st" id="bo_c_n5"></span></h2>
+<div class="grid"><div><h3>Bullish</h3><div id="bo_n5_bull"></div></div><div><h3>Bearish</h3><div id="bo_n5_bear"></div></div></div>
+<h2>First appeared today <button class="s" id="bo_clr" style="padding:4px 8px;font-size:12px">Clear</button></h2>
+<div class="st">Recorded only while this page is open and scanning (IST times). "now", "best" and "worst" are % moves in the trade's direction from the signal candle close.</div>
+<div class="g2">
+<div><h3>F&amp;O <span class="st" id="bo_sc_fno"></span></h3><div id="bo_seen_fno"></div></div>
+<div><h3>Nifty 500 <span class="st" id="bo_sc_n5"></span></h3><div id="bo_seen_n5"></div></div>
+</div>
 </div>
 <div id="tab_s" class="sw" hidden>
 <div class="box">
@@ -485,8 +506,8 @@ async function nsScan(){
       if(mins<560){$("ns_status").textContent="Wait for the 9:20 AM IST candle to close, then scan.";return}
       if(mins>930){$("ns_status").textContent="Market is closed. Tick 'ignore market hours' to scan today's data.";return}}
     const g=i=>+$(i).value;
-    const P={bmin:g("ns_bmin"),bmax:g("ns_bmax")||3,sec:g("ns_sec"),ema:Math.max(2,Math.round(g("ns_ema"))||5),vol:g("ns_vol"),smax:g("ns_smax")||1,rmax:g("ns_rmax")||1};
-    const minP=g("ns_minp"),topn=g("ns_topn")||10,topb=g("ns_topb")||5;
+    const P={bmin:g("ns_bmin"),bmax:g("ns_bmax")||3,sec:g("ns_sec"),ema:Math.max(2,Math.round(g("ns_ema"))||5),vol:g("ns_vol")};
+    const minP=g("ns_minp"),topn=g("ns_topn")||10;
     const inst=await instruments(),eq=inst.eq;
     const U={fno:new Set(inst.fno),n5:new Set(parseList($("n5").value).filter(s=>eq[s]))};
     $("ns_c_fno").textContent="("+U.fno.size+" scanned)";$("ns_c_n5").textContent="("+U.n5.size+" scanned"+(U.n5.size?"":" - load the Nifty 500 list")+")";
@@ -494,16 +515,15 @@ async function nsScan(){
     $("ns_status").textContent="Fetching quotes...";
     const keys=syms.map(s=>eq[s]),q={};
     for(let i=0;i<keys.length;i+=100)Object.assign(q,(await jget("https://api.upstox.com/v2/market-quote/quotes?instrument_key="+encodeURIComponent(keys.slice(i,i+100).join(",")))).data||{});
-    const bullL=[],bearL=[];
+    const bullL=[];
     for(const k in q){const x=q[k],o=x.ohlc;if(!o)continue;const ltp=x.last_price,prev=ltp-x.net_change;
       if(ltp<minP)continue;
       const r={sym:k.split(":")[1],key:x.instrument_token,ltp,prev,chg:x.net_change/prev*100,up:o.high/prev,dn:o.low/prev,sides:[]};
       if(o.high>=prev*(1+P.bmin/100))r.sides.push("bull");
-      if(o.low<prev)r.sides.push("bear");
-      if(r.sides.length)(r.sides[0]==="bull"?bullL:bearL).push(r)}
-    bullL.sort((a,b)=>b.up-a.up);bearL.sort((a,b)=>a.dn-b.dn);
-    const cand=[...bullL.slice(0,200),...bearL.slice(0,200)],work=cand.slice();
-    const res={fno_bull:[],fno_bear:[],n5_bull:[],n5_bear:[]};let done=0,fail=0,firstErr="";
+      if(r.sides.length)bullL.push(r)}
+    bullL.sort((a,b)=>b.up-a.up);
+    const cand=bullL.slice(0,200),work=cand.slice();
+    const res={fno_bull:[],n5_bull:[]};let done=0,fail=0,firstErr="";
     const worker=async()=>{while(work.length){const r=work.shift();
       try{const td=await candles(r.key),w=await warm(r.key);
         for(const sd of r.sides){const a=nsAnalyze(td,w.h,r.ltp,P,sd);
@@ -513,15 +533,91 @@ async function nsScan(){
     await Promise.all(Array.from({length:4},worker));
     if(cand.length&&fail>cand.length*0.5)throw new Error("Most chart requests failed: "+firstErr);
     for(const k in res){
-      const L=res[k].sort((x,y)=>y.a.score-x.a.score).slice(0,k.endsWith("bear")?topb:topn);
+      const L=res[k].sort((x,y)=>y.a.score-x.a.score).slice(0,topn);
       $("ns_"+k).innerHTML=L.length?L.map(nsCard).join(""):'<div class="empty">No stocks meet all conditions right now.</div>'}
     $("ns_status").textContent="Updated "+new Date().toLocaleTimeString()+" · "+cand.length+" stocks were checked in detail"+(fail?" ("+fail+" failed)":"")+(istMins()<565?" · scanned before 9:25, so the 2nd candle was still forming. Rescan after 9:25 for final results.":"");
   }catch(e){$("ns_status").textContent="Error: "+e.message}
   finally{nsBusy=false;$("ns_go").disabled=false}
 }
 $("ns_go").onclick=nsScan;
-let TAB=["i","n","s"].includes(LS.g("ow_tab"))?LS.g("ow_tab"):"i";
-function showTab(t){TAB=t;LS.s("ow_tab",t);for(const x of ["i","n","s"]){$("tab_"+x).hidden=t!==x;$("tb_"+x).className=t===x?"on":""}}
-$("tb_i").onclick=()=>showTab("i");$("tb_n").onclick=()=>showTab("n");$("tb_s").onclick=()=>showTab("s");showTab(TAB);
+// ---- Day high/low breakout scan ----
+let boBusy=false;
+function boAnalyze(td,w,P,side){
+  const sg=side==="bull"?1:-1,cd=td.filter(x=>new Date(x[0]).getTime()+3e5<=Date.now());
+  if(cd.length<P.n+1)return null;
+  const L=cd.length-1,last=cd[L],pre=cd.slice(0,L);
+  const lvl=sg>0?Math.max(...pre.map(x=>x[2])):Math.min(...pre.map(x=>x[3]));
+  const margin=sg>0?(last[4]/lvl-1)*100:(lvl/last[4]-1)*100;if(margin<=0)return null;
+  const wc=w.c.map(x=>x[4]),base=wc.length,e=ema(wc.concat(cd.map(x=>x[4])),P.ema);
+  for(let k=0;k<P.n;k++)if(sg*(cd[L-k][4]-e[base+L-k])<=0)return null;
+  const gapE=sg*(last[4]/e[base+L]-1)*100,vr=last[5]/(avg(cd.map(x=>x[5]))||1);
+  const t=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(new Date(last[0]).getTime()+3e5));
+  return{side,score:Math.round(Math.min(margin,1)*40+Math.min(gapE,1)*30+Math.min(vr/3,1)*30),margin,gapE,vr,lvl,close:last[4],t,n:P.n,ema:P.ema};
+}
+function boCard(r){const a=r.a,b=a.side==="bull";return `<div class="c ${b?"bull":"bear"}"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${a.score}</span></div>
+<div>₹${r.ltp.toFixed(2)} · day ${f2(r.chg)} · signal candle closed ${a.t}</div>
+<div class="m">Candle closed ₹${a.close.toFixed(2)}, ${a.margin.toFixed(2)}% ${b?"above the earlier day high":"below the earlier day low"} ₹${a.lvl.toFixed(2)} · last ${a.n} candle closes ${b?"above":"below"} the ${a.ema} EMA (latest ${a.gapE.toFixed(2)}% ${b?"above":"below"}) · volume ${a.vr.toFixed(1)}x today's average</div></div>`}
+function boLoad(){const d=new Date().toDateString();try{const c=JSON.parse(LS.g("ow_seen_bo")||"null");if(c&&c.d===d)return c}catch(e){}return{d,items:{}}}
+function boRenderSeen(seen,live){
+  const all=Object.entries(seen.items).sort((x,y)=>y[1].ts-x[1].ts);
+  for(const u of ["fno","n5"]){
+    const a=all.filter(([k,v])=>v.u===u);$("bo_sc_"+u).textContent="("+a.length+")";
+    $("bo_seen_"+u).innerHTML=a.length?a.map(([k,v])=>`<div class="c ${v.side}"><div class="top"><span class="sym">${v.sym}</span><span class="sc">${v.t}</span></div><div class="m">${v.side==="bull"?"Bullish":"Bearish"} · signal candle closed ${v.sig} · ₹${v.px.toFixed(2)}${v.now===undefined?"":" · now "+pc(v.now)+" · best "+pc(v.best)+" · worst "+pc(v.worst)}${live&&live.has(k)?" · still on list":""}</div></div>`).join(""):'<div class="empty">Nothing recorded yet today.</div>';
+  }
+}
+$("bo_clr").onclick=()=>{LS.s("ow_seen_bo",JSON.stringify({d:new Date().toDateString(),items:{}}));boRenderSeen(boLoad(),null)};
+boRenderSeen(boLoad(),null);
+async function boScan(){
+  if(boBusy)return;boBusy=true;$("bo_go").disabled=true;
+  try{
+    if(!$("tok").value.trim()){$("bo_status").textContent="Token needed.";return}
+    LS.s("ow_tok",$("tok").value.trim());LS.s("ow_n5",$("n5").value);
+    const mins=istMins();
+    if(!$("bo_any").checked){
+      if(mins<575){$("bo_status").textContent="Wait until 9:35 AM IST, when 4 five-minute candles have closed.";return}
+      if(mins>930){$("bo_status").textContent="Market is closed. Tick 'ignore market hours' to scan today's data.";return}}
+    const g=i=>+$(i).value;
+    const P={ema:Math.max(2,Math.round(g("bo_ema"))||5),n:Math.min(6,Math.max(1,Math.round(g("bo_n"))||3))};
+    const tol=g("bo_tol")||0.5,minP=g("bo_minp"),topn=g("bo_topn")||10;
+    const inst=await instruments(),eq=inst.eq;
+    const U={fno:new Set(inst.fno),n5:new Set(parseList($("n5").value).filter(s=>eq[s]))};
+    $("bo_c_fno").textContent="("+U.fno.size+" scanned)";$("bo_c_n5").textContent="("+U.n5.size+" scanned"+(U.n5.size?"":" - load the Nifty 500 list")+")";
+    const syms=[...new Set([...U.fno,...U.n5])];
+    $("bo_status").textContent="Fetching quotes...";
+    const keys=syms.map(s=>eq[s]),q={};
+    for(let i=0;i<keys.length;i+=100)Object.assign(q,(await jget("https://api.upstox.com/v2/market-quote/quotes?instrument_key="+encodeURIComponent(keys.slice(i,i+100).join(",")))).data||{});
+    const bullL=[],bearL=[],PX={};
+    for(const k in q){const x=q[k],o=x.ohlc;if(!o)continue;const ltp=x.last_price,prev=ltp-x.net_change,sym=k.split(":")[1];PX[sym]=ltp;
+      if(ltp<minP)continue;
+      const r={sym,key:x.instrument_token,ltp,chg:x.net_change/prev*100,hiD:(o.high-ltp)/o.high*100,loD:(ltp-o.low)/o.low*100};
+      if(r.hiD<=tol)bullL.push(r);if(r.loD<=tol)bearL.push(r)}
+    bullL.sort((a,b)=>a.hiD-b.hiD);bearL.sort((a,b)=>a.loD-b.loD);
+    const cand=[...bullL.slice(0,80).map(r=>({r,side:"bull"})),...bearL.slice(0,80).map(r=>({r,side:"bear"}))],work=cand.slice();
+    const res={fno_bull:[],fno_bear:[],n5_bull:[],n5_bear:[]};let done=0,fail=0,firstErr="";
+    const worker=async()=>{while(work.length){const it=work.shift(),r=it.r;
+      try{const td=await candles(r.key),w=await warm(r.key),a=boAnalyze(td,w,P,it.side);
+        if(a){const o={...r,a};if(U.fno.has(r.sym))res["fno_"+it.side].push(o);if(U.n5.has(r.sym))res["n5_"+it.side].push(o)}}
+      catch(e){fail++;if(!firstErr)firstErr=e.message}
+      done++;if(done%10===0)$("bo_status").textContent="Checking 5-minute candles: "+done+" of "+cand.length+"...";await wait(600)}};
+    await Promise.all(Array.from({length:4},worker));
+    if(cand.length&&fail>cand.length*0.5)throw new Error("Most chart requests failed: "+firstErr);
+    const seen=boLoad(),live=new Set();
+    for(const k in res){
+      const [u,sd]=k.split("_");
+      for(const x of res[k]){const key=u+"|"+sd+"|"+x.sym;live.add(key);if(!seen.items[key])seen.items[key]={sym:x.sym,u,side:sd,t:nowIST(),sig:x.a.t,px:x.a.close,ts:Date.now()}}
+      const L=res[k].sort((x,y)=>y.a.score-x.a.score).slice(0,topn);
+      $("bo_"+k).innerHTML=L.length?L.map(boCard).join(""):'<div class="empty">No stocks meet all conditions right now.</div>'}
+    for(const key in seen.items){const v=seen.items[key],p=PX[v.sym];if(!p)continue;const sg=v.side==="bull"?1:-1,now=sg*(p-v.px)/v.px*100;
+      v.now=now;v.best=Math.max(v.best===undefined?now:v.best,now);v.worst=Math.min(v.worst===undefined?now:v.worst,now)}
+    LS.s("ow_seen_bo",JSON.stringify(seen));boRenderSeen(seen,live);
+    $("bo_status").textContent="Updated "+new Date().toLocaleTimeString()+" · "+cand.length+" stocks near their day high or low were checked"+(fail?" ("+fail+" failed)":"");
+  }catch(e){$("bo_status").textContent="Error: "+e.message}
+  finally{boBusy=false;$("bo_go").disabled=false}
+}
+$("bo_go").onclick=boScan;
+(function bloop(){setTimeout(()=>{if(TAB==="b"&&!boBusy&&$("bo_auto").checked&&$("tok").value.trim())boScan();bloop()},Math.max(1,+$("bo_ivl").value||5)*60000)})();
+let TAB=["i","n","b","s"].includes(LS.g("ow_tab"))?LS.g("ow_tab"):"i";
+function showTab(t){TAB=t;LS.s("ow_tab",t);for(const x of ["i","n","b","s"]){$("tab_"+x).hidden=t!==x;$("tb_"+x).className=t===x?"on":""}}
+$("tb_i").onclick=()=>showTab("i");$("tb_n").onclick=()=>showTab("n");$("tb_b").onclick=()=>showTab("b");$("tb_s").onclick=()=>showTab("s");showTab(TAB);
 </script>
 </body></html>
