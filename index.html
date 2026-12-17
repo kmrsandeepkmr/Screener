@@ -107,7 +107,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="bo_auto" checked style="width:auto"> auto-refresh</label>
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="bo_any" style="width:auto"> ignore market hours</label></div>
 <div class="st" id="bo_status">Tap Scan now after 9:35 AM IST (it needs at least 4 completed 5-minute candles).</div>
-<div class="st">Bullish: the latest completed 5-minute candle closes above the highest high of all earlier candles today, the last 3 candle closes are above the EMA, and the live price is above the previous day high. Bearish: the latest completed candle closes below the lowest low of all earlier candles today, the last 3 candle closes are below the EMA, and the live price is below the previous day low. Signals only change when a 5-minute candle closes, so the page refreshes every 5 minutes.</div>
+<div class="st">Bullish: the latest completed 5-minute candle closes above the highest high of all earlier candles today, and the last 3 candle closes are above the EMA. Bearish: the latest completed candle closes below the lowest low of all earlier candles today, and the last 3 candle closes are below the EMA. Signals only change when a 5-minute candle closes, so the page refreshes every 5 minutes.</div>
 </div>
 <div class="g2">
 <div><h2>F&amp;O <span class="st" id="bo_c_fno"></span></h2>
@@ -546,25 +546,21 @@ async function nsScan(){
 $("ns_go").onclick=nsScan;
 // ---- Day high/low breakout scan ----
 let boBusy=false;
-function boAnalyze(td,w,P,side,ltp){
+function boAnalyze(td,w,P,side){
   const sg=side==="bull"?1:-1,cd=td.filter(x=>new Date(x[0]).getTime()+3e5<=Date.now());
   if(cd.length<P.n+1)return null;
   const L=cd.length-1,last=cd[L],pre=cd.slice(0,L);
   const lvl=sg>0?Math.max(...pre.map(x=>x[2])):Math.min(...pre.map(x=>x[3]));
   const margin=sg>0?(last[4]/lvl-1)*100:(lvl/last[4]-1)*100;if(margin<=0)return null;
-  const dd=w.h.map(x=>String(x[0]).slice(0,10)),pd=dd.length?dd[dd.length-1]:null;
-  if(!pd)return null;
-  const pdc=w.h.filter(x=>String(x[0]).slice(0,10)===pd),pdLvl=sg>0?Math.max(...pdc.map(x=>x[2])):Math.min(...pdc.map(x=>x[3]));
-  const pdGap=sg*(ltp/pdLvl-1)*100;if(pdGap<=0)return null;
   const wc=w.c.map(x=>x[4]),base=wc.length,e=ema(wc.concat(cd.map(x=>x[4])),P.ema);
   for(let k=0;k<P.n;k++)if(sg*(cd[L-k][4]-e[base+L-k])<=0)return null;
   const gapE=sg*(last[4]/e[base+L]-1)*100,vr=last[5]/(avg(cd.map(x=>x[5]))||1);
   const t=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(new Date(last[0]).getTime()+3e5));
-  return{side,score:Math.round(Math.min(margin,1)*40+Math.min(gapE,1)*30+Math.min(vr/3,1)*30),margin,gapE,vr,lvl,close:last[4],t,n:P.n,ema:P.ema,pdLvl,pdGap};
+  return{side,score:Math.round(Math.min(margin,1)*40+Math.min(gapE,1)*30+Math.min(vr/3,1)*30),margin,gapE,vr,lvl,close:last[4],t,n:P.n,ema:P.ema};
 }
 function boCard(r){const a=r.a,b=a.side==="bull";return `<div class="c ${b?"bull":"bear"}"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${a.score}</span></div>
 <div>₹${r.ltp.toFixed(2)} · day ${f2(r.chg)} · signal candle closed ${a.t}</div>
-<div class="m">Candle closed ₹${a.close.toFixed(2)}, ${a.margin.toFixed(2)}% ${b?"above the earlier day high":"below the earlier day low"} ₹${a.lvl.toFixed(2)} · last ${a.n} candle closes ${b?"above":"below"} the ${a.ema} EMA (latest ${a.gapE.toFixed(2)}% ${b?"above":"below"}) · volume ${a.vr.toFixed(1)}x today's average · live price ${a.pdGap.toFixed(2)}% ${b?"above the previous day high":"below the previous day low"} ₹${a.pdLvl.toFixed(2)}</div></div>`}
+<div class="m">Candle closed ₹${a.close.toFixed(2)}, ${a.margin.toFixed(2)}% ${b?"above the earlier day high":"below the earlier day low"} ₹${a.lvl.toFixed(2)} · last ${a.n} candle closes ${b?"above":"below"} the ${a.ema} EMA (latest ${a.gapE.toFixed(2)}% ${b?"above":"below"}) · volume ${a.vr.toFixed(1)}x today's average</div></div>`}
 function boLoad(){const d=new Date().toDateString();try{const c=JSON.parse(LS.g("ow_seen_bo")||"null");if(c&&c.d===d)return c}catch(e){}return{d,items:{}}}
 function boRenderSeen(seen,live){
   const all=Object.entries(seen.items).sort((x,y)=>y[1].ts-x[1].ts);
@@ -603,7 +599,7 @@ async function boScan(){
     const cand=[...bullL.slice(0,80).map(r=>({r,side:"bull"})),...bearL.slice(0,80).map(r=>({r,side:"bear"}))],work=cand.slice();
     const res={fno_bull:[],fno_bear:[],n5_bull:[],n5_bear:[]};let done=0,fail=0,firstErr="";
     const worker=async()=>{while(work.length){const it=work.shift(),r=it.r;
-      try{const td=await candles(r.key),w=await warm(r.key),a=boAnalyze(td,w,P,it.side,r.ltp);
+      try{const td=await candles(r.key),w=await warm(r.key),a=boAnalyze(td,w,P,it.side);
         if(a){const o={...r,a};if(U.fno.has(r.sym))res["fno_"+it.side].push(o);if(U.n5.has(r.sym))res["n5_"+it.side].push(o)}}
       catch(e){fail++;if(!firstErr)firstErr=e.message}
       done++;if(done%10===0)$("bo_status").textContent="Checking 5-minute candles: "+done+" of "+cand.length+"...";await wait(600)}};
