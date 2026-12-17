@@ -21,6 +21,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.g2 .c{padding:6px 8px;min-width:0}.g2 .sym{font-size:14px}.g2 .sc{font-size:12px}.g2 .m{font-size:11px;word-break:break-word}
 .tabs{display:flex;gap:8px;margin:8px 0}.tabs button{flex:1;background:#1e293b}.tabs button.on{background:#1d4ed8}
 .sw .sc{color:var(--g)}.tag{display:inline-block;background:#1e293b;border-radius:6px;padding:1px 6px;font-size:12px;margin-top:3px}
+[hidden]{display:none!important}
 </style></head><body>
 <h1>Stock Scanner</h1>
 <div class="box">
@@ -72,34 +73,30 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <div id="tab_s" class="sw" hidden>
 <div class="box">
 <div class="row"><label>Mode<select id="sw_mode" style="background:#0e141b;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px"><option value="trend">Trend (established)</option><option value="fresh">Fresh start (just turned up)</option></select></label>
-<label>Turn within last (candles)<input id="sw_win" type="number" min="4" max="40" value="20"></label>
-<label>Max % run from low<input id="sw_maxrun" type="number" step="0.5" value="8"></label></div>
-<div class="st">Fresh start: finds stocks that closed back above the fast EMA after a weak or flat period. 20 candles is about 2 weeks. It ignores the min EMA gap and slow-EMA rules.</div>
+<label class="fo">Turn within last (candles)<input id="sw_win" type="number" min="4" max="40" value="20"></label>
+<label class="fo">Max % run from low<input id="sw_maxrun" type="number" step="0.5" value="8"></label></div>
+<div class="st fo">Fresh start: finds stocks that closed back above the fast EMA after a weak or flat period. 20 candles is about 2 weeks. It ignores the min EMA gap and slow-EMA rules.</div>
 <div class="row">
 <label>Short EMA<input id="sw_e0" type="number" value="9"></label>
 <label>Fast EMA<input id="sw_e1" type="number" value="21"></label>
-<label>Slow EMA<input id="sw_e2" type="number" value="50"></label>
+<label class="to">Slow EMA<input id="sw_e2" type="number" value="50"></label>
 <label>Min price<input id="sw_minp" type="number" value="50"></label>
 <label>Max % above fast EMA<input id="sw_maxext" type="number" step="0.5" value="4"></label>
-<label>Min EMA gap %<input id="sw_mingap" type="number" step="0.1" value="0.5"></label>
+<label class="to">Min EMA gap %<input id="sw_mingap" type="number" step="0.1" value="0.5"></label>
 <label>Min strength vs Nifty %<input id="sw_minrs" type="number" step="0.5" value="0"></label>
 <label>Candles to check<input id="sw_n" type="number" min="6" max="40" value="14"></label>
-<label>Latest candle volume (x)<input id="sw_lv" type="number" step="0.1" min="0" value="1.2"></label>
+<label class="to">Latest candle volume (x)<input id="sw_lv" type="number" step="0.1" min="0" value="1.2"></label>
 <label>Show top<input id="sw_topn" type="number" value="10"></label>
 </div>
-<div class="st">Quality rules (Trend mode):</div>
-<div class="row">
+<div class="st to">Quality rules (Trend mode):</div>
+<div class="row to">
 <label>Min smoothness (0-1)<input id="sw_er" type="number" step="0.05" value="0.25"></label>
-<label>Min strength rank (percentile)<input id="sw_rank" type="number" value="70"></label>
 <label>Min up/down volume (x)<input id="sw_ud" type="number" step="0.1" value="1"></label>
-<label>Min room to resistance %<input id="sw_room" type="number" step="0.5" value="3"></label>
-<label>Min reward:risk<input id="sw_rr" type="number" step="0.5" value="2"></label>
 </div>
-<div class="row"><label style="flex-direction:row;align-items:center"><input type="checkbox" id="sw_coil" style="width:auto"> require coil breakout</label>
-<label style="flex-direction:row;align-items:center"><input type="checkbox" id="sw_gate" checked style="width:auto"> market gate (stricter when Nifty is weak)</label></div>
+<div class="row to"><label style="flex-direction:row;align-items:center"><input type="checkbox" id="sw_coil" style="width:auto"> require coil breakout</label>
+<label style="flex-direction:row;align-items:center"><input type="checkbox" id="sw_daily" checked style="width:auto"> daily chart must agree</label></div>
 <div class="row"><label style="flex-direction:row;align-items:center"><input type="checkbox" id="sw_req" checked style="width:auto"> price must be above the short EMA</label></div>
 <div class="row"><button id="sw_go">Scan now</button></div>
-<div class="st" id="sw_mkt"></div>
 <div class="st" id="sw_status">Tap Scan now. A full scan takes 1–2 minutes (4-hour candles, bullish only).</div>
 </div>
 <h2>F&amp;O stocks <span class="st" id="sw_c_fno"></span></h2><div id="sw_fno"></div>
@@ -342,19 +339,34 @@ function swAnalyze(c,ltp,nret,P){
   const rg=k=>(hi[k]-lo[k])/cl[k],cAvg=avg(Array.from({length:8},(_,i)=>rg(l-3-i))),pAvg=avg(Array.from({length:20},(_,i)=>rg(l-11-i)));
   const coil=cAvg<=0.8*pAvg&&Math.max(rg(l),rg(l-1),rg(l-2))>=1.3*cAvg&&cl[l]>Math.max(...hi.slice(l-10,l-2));
   if(P.coil&&!coil)return null;
-  const res=Math.max(...hi.slice(0,n-3)),room=ltp<res*0.995?(res-ltp)/ltp*100:null;
-  if(room!==null&&room<P.room)return null;
-  const stop=Math.min(Math.min(...lo.slice(-8)),a[l])*0.997;if(stop>=ltp)return null;
-  const target=room!==null?res:ltp+(Math.max(...hi.slice(-N))-Math.min(...lo.slice(-N)));
-  const rr=(target-ltp)/(ltp-stop);if(rr<P.rr)return null;
   const rv=avg(vo.slice(-7,-1))/(avg(vo.slice(-27,-7))||1);
-  const score=Math.min(gap/3,1)*8+Math.min(s1/2,1)*7+(rs===null?6:Math.min(Math.max(rs,0)/8,1)*12)+Math.max(pp,bp)*0.6+(share-0.7)/0.3*5+Math.min(lv/2,1)*8+Math.min(er/0.6,1)*10+Math.min(ud/2,1)*8+(coil?6:0)+(room===null?6:Math.min(room/10,1)*6)+Math.min(rr/3,1)*8;
-  return{score:Math.round(score),gap,s1,ext,rs,ret,rv,lv,share,er,ud,coil,room,stop,target,rr,riskPct:(ltp-stop)/ltp*100,tgtPct:(target-ltp)/ltp*100,setup:(bp>=pp&&brk)?"Near "+N+"-candle high":"Pullback to fast EMA"}}
+  const score=Math.min(gap/3,1)*10+Math.min(s1/2,1)*10+(rs===null?10:Math.min(Math.max(rs,0)/8,1)*20)+Math.max(pp,bp)*0.8+(share-0.7)/0.3*6+Math.min(lv/2,1)*8+Math.min(er/0.6,1)*12+Math.min(ud/2,1)*10+(coil?8:0);
+  return{score:Math.round(score),gap,s1,ext,rs,ret,rv,lv,share,er,ud,coil,setup:(bp>=pp&&brk)?"Near "+N+"-candle high":"Pullback to fast EMA"}}
 const f2=x=>(x>=0?"+":"")+x.toFixed(2)+"%";
 function swCard(r){const a=r.a;if(a.fresh)return swFreshCard(r);return `<div class="c"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${a.score}</span></div>
-<div>₹${r.ltp.toFixed(2)} · day ${f2(r.chg)} · <span class="tag">${a.setup}</span></div>
+<div>₹${r.ltp.toFixed(2)} · day ${f2(r.chg)} · <span class="tag">${a.setup}</span>${a.streak===undefined?"":(a.streak>=2?' <span class="tag">🔥 '+a.streak+' scan-days in a row</span>':' <span class="tag">NEW</span>')}</div>
 <div class="m">${P_.e0} EMA above ${P_.e1} EMA above ${P_.e2} EMA (gap ${P_.e1}/${P_.e2}: ${a.gap.toFixed(2)}%, both rising) · ${a.ext.toFixed(2)}% above ${P_.e1} EMA · ${P_.n}-candle move ${f2(a.ret)}${a.rs!==null?" ("+f2(a.rs)+" vs Nifty)":""} · latest 4H candle volume ${a.lv.toFixed(1)}x normal for its time slot · last 3 candles above ${P_.e0} EMA and latest candle closed above the previous one · ${Math.round(a.share*100)}% of last ${P_.n} candles above ${P_.e1} EMA</div>
-<div class="m">Stop ₹${a.stop.toFixed(2)} (-${a.riskPct.toFixed(1)}%) · Target ₹${a.target.toFixed(2)} (+${a.tgtPct.toFixed(1)}%, ${a.room===null?"measured move":"next resistance"}) · Reward:risk ${a.rr.toFixed(1)} · ${a.room===null?"at multi-week highs, no overhead resistance":"room to resistance "+a.room.toFixed(1)+"%"} · smoothness ${a.er.toFixed(2)} · up/down volume ${a.ud.toFixed(1)}x${a.coil?" · coil breakout ✓":""} · stronger than ${Math.round(a.rank)}% of scanned stocks</div></div>`}
+<div class="m">Smoothness ${a.er.toFixed(2)} · up/down volume ${a.ud.toFixed(1)}x${a.coil?" · coil breakout ✓":""}${a.daily?" · daily chart agrees (above "+P_.e1+" EMA, "+P_.e2+" EMA rising)":""}</div></div>`}
+
+async function swDaily(r,P){
+  const d=await jget("https://api.upstox.com/v3/historical-candle/"+encodeURIComponent(r.key)+"/days/1/"+istDate(0)+"/"+istDate(-160));
+  const cl=(d.data.candles||[]).slice().reverse().map(x=>x[4]);if(cl.length<60)return null;
+  const e1=ema(cl,P.e1),e2=ema(cl,P.e2),l=cl.length-1;
+  const above=r.ltp>e1[l],rising=e2[l]>e2[l-5];
+  return{ok:above&&rising,above,rising};
+}
+function swStreak(shown){
+  const today=istDate(0);let st=null;try{st=JSON.parse(LS.g("ow_sw_streak")||"null")}catch(e){}
+  if(!st||!st.days||!st.seen)st={days:[],seen:{}};
+  if(st.days[st.days.length-1]!==today)st.days=st.days.concat(today).slice(-20);
+  for(const sym of shown){const a=st.seen[sym]||[];if(a[a.length-1]!==today)a.push(today);st.seen[sym]=a.slice(-20)}
+  for(const k in st.seen){const a=st.seen[k];if(a[a.length-1]<st.days[0])delete st.seen[k]}
+  LS.s("ow_sw_streak",JSON.stringify(st));
+  const out={};
+  for(const sym of shown){const a=new Set(st.seen[sym]);let n=0;for(let i=st.days.length-1;i>=0&&a.has(st.days[i]);i--)n++;out[sym]=n}
+  return out;
+}
+function swApplyMode(){const f=$("sw_mode").value==="fresh";document.querySelectorAll(".to").forEach(e=>e.hidden=f);document.querySelectorAll(".fo").forEach(e=>e.hidden=!f)}
 let P_={n:14,e0:9,e1:21,e2:50},swBusy=false;
 async function swScan(){
   if(swBusy)return;swBusy=true;$("sw_go").disabled=true;
@@ -362,7 +374,7 @@ async function swScan(){
     if(!$("tok").value.trim()){$("sw_status").textContent="Token needed.";return}
     LS.s("ow_tok",$("tok").value.trim());LS.s("ow_n5",$("n5").value);
     const g=i=>+$(i).value;
-    const P={er:+$("sw_er").value||0,rank:+$("sw_rank").value||0,ud:+$("sw_ud").value||0,room:+$("sw_room").value||0,rr:+$("sw_rr").value||0,coil:$("sw_coil").checked,gate:$("sw_gate").checked,lv:+$("sw_lv").value||0,mode:$("sw_mode").value,win:Math.min(40,Math.max(4,Math.round(g("sw_win")||20))),maxrun:g("sw_maxrun")||8,n:Math.min(40,Math.max(6,Math.round(g("sw_n")||14))),e0:Math.max(2,g("sw_e0")||9),req:$("sw_req").checked,e1:Math.max(2,g("sw_e1")||21),e2:Math.max(2,g("sw_e2")||50),gap:g("sw_mingap"),ext:g("sw_maxext")||4,rs:g("sw_minrs")};P_=P;
+    const P={er:+$("sw_er").value||0,ud:+$("sw_ud").value||0,coil:$("sw_coil").checked,daily:$("sw_daily").checked,lv:+$("sw_lv").value||0,mode:$("sw_mode").value,win:Math.min(40,Math.max(4,Math.round(g("sw_win")||20))),maxrun:g("sw_maxrun")||8,n:Math.min(40,Math.max(6,Math.round(g("sw_n")||14))),e0:Math.max(2,g("sw_e0")||9),req:$("sw_req").checked,e1:Math.max(2,g("sw_e1")||21),e2:Math.max(2,g("sw_e2")||50),gap:g("sw_mingap"),ext:g("sw_maxext")||4,rs:g("sw_minrs")};P_=P;
     const minP=g("sw_minp"),topn=g("sw_topn")||10;
     const inst=await instruments(),eq=inst.eq;
     const U={fno:new Set(inst.fno),n5:new Set(parseList($("n5").value).filter(s=>eq[s]))};
@@ -371,39 +383,42 @@ async function swScan(){
     $("sw_status").textContent="Fetching quotes...";
     const keys=syms.map(s=>eq[s]).concat(["NSE_INDEX|Nifty 50"]),q={};
     for(let i=0;i<keys.length;i+=100)Object.assign(q,(await jget("https://api.upstox.com/v2/market-quote/quotes?instrument_key="+encodeURIComponent(keys.slice(i,i+100).join(",")))).data||{});
-    let nret=null,ntxt="",mkt="";
+    let nret=null,ntxt="";
     try{const nq=Object.entries(q).find(([k])=>k.indexOf("NSE_INDEX")===0)[1];
       const nc=(await swCandles("NSE_INDEX|Nifty 50")).map(x=>x[4]);
       nret=(nq.last_price-nc[nc.length-1-P.n])/nc[nc.length-1-P.n]*100;
       const e1=ema(nc,P.e1),e2=ema(nc,P.e2),l=nc.length-1;
-      ntxt=" · Nifty "+(nq.last_price>e1[l]?"above":"below")+" "+P.e1+" EMA, "+P.e1+" EMA "+(e1[l]>e2[l]?"above":"below")+" "+P.e2+" EMA";
-      const ab=nq.last_price>e1[l],up=e1[l]>e2[l];
-      if(ab&&up)mkt="Market: Nifty is above its "+P.e1+" EMA and the "+P.e1+" EMA is above the "+P.e2+" EMA. Supportive for longs.";
-      else if(ab||up)mkt="Market: Nifty trend is mixed. Be selective.";
-      else{mkt="⚠ Market: Nifty is below its "+P.e1+" EMA and the "+P.e1+" EMA is below the "+P.e2+" EMA. Weak for longs."+(P.gate?" Strength rank and reward:risk rules were tightened.":"");if(P.gate){P.rank=Math.min(95,P.rank+10);P.rr+=0.5}}
-    }catch(e){nret=null}
-    $("sw_mkt").textContent=mkt;
+      ntxt=" · Nifty "+(nq.last_price>e1[l]?"above":"below")+" "+P.e1+" EMA, "+P.e1+" EMA "+(e1[l]>e2[l]?"above":"below")+" "+P.e2+" EMA"}catch(e){nret=null}
     const rows=[];
     for(const k in q){if(k.indexOf("NSE_INDEX")===0)continue;const x=q[k],ltp=x.last_price;if(!x.ohlc||ltp<minP)continue;
       rows.push({sym:k.split(":")[1],key:x.instrument_token,ltp,chg:x.net_change/(ltp-x.net_change)*100})}
-    const RETS=[],res={fno:[],n5:[]};let done=0,fail=0,firstErr="";
+    const res={fno:[],n5:[]};let done=0,fail=0,firstErr="";
     const work=rows.slice();
     const worker=async()=>{while(work.length){const r=work.pop();
-      try{const cd=await swCandles(r.key),nn=cd.length;let ret0=null;if(nn>P.n+1){const c0=cd[nn-1-P.n][4];ret0=(r.ltp-c0)/c0*100;RETS.push(ret0)}
-        const a=swAnalyze(cd,r.ltp,nret,P);if(a){const it={...r,a,ret0};if(U.fno.has(r.sym))res.fno.push(it);if(U.n5.has(r.sym))res.n5.push(it)}}
+      try{const a=swAnalyze(await swCandles(r.key),r.ltp,nret,P);if(a){const it={...r,a};if(U.fno.has(r.sym))res.fno.push(it);if(U.n5.has(r.sym))res.n5.push(it)}}
       catch(e){fail++;if(!firstErr)firstErr=e.message}
       done++;if(done%10===0)$("sw_status").textContent="Checking 4-hour charts: "+done+" of "+rows.length+"...";await wait(600)}};
     await Promise.all(Array.from({length:5},worker));
     if(fail>rows.length*0.5)throw new Error("Most chart requests failed: "+firstErr);
-    for(const u of ["fno","n5"])res[u]=res[u].filter(x=>{if(x.a.fresh)return true;if(x.ret0===null)return false;const pct=RETS.filter(v=>v<=x.ret0).length/RETS.length*100;x.a.rank=pct;x.a.score=Math.round(x.a.score+pct/100*10);return pct>=P.rank});
+    if(P.mode==="trend"&&P.daily){
+      const uq=new Map();for(const u of ["fno","n5"])res[u].forEach(x=>uq.set(x.sym,x));
+      $("sw_status").textContent="Checking daily charts for "+uq.size+" stocks...";
+      const arr=[...uq.values()],okd={};let ix=0;
+      const dw=async()=>{while(ix<arr.length){const r=arr[ix++];try{okd[r.sym]=await swDaily(r,P)}catch(e){okd[r.sym]=null}await wait(600)}};
+      await Promise.all(Array.from({length:3},dw));
+      for(const u of ["fno","n5"])res[u]=res[u].filter(x=>{const d=okd[x.sym];if(!d)return true;x.a.daily=d.ok?d:null;return d.ok});
+    }
+    const Ls={};for(const u of ["fno","n5"])Ls[u]=res[u].sort((x,y)=>y.a.score-x.a.score).slice(0,topn);
+    if(P.mode==="trend"){const shown=new Set();for(const u in Ls)Ls[u].forEach(x=>shown.add(x.sym));const sk=swStreak(shown);for(const u in Ls)Ls[u].forEach(x=>{x.a.streak=sk[x.sym]})}
     for(const [u,id] of [["fno","sw_fno"],["n5","sw_n5r"]]){
-      const L=res[u].sort((x,y)=>y.a.score-x.a.score).slice(0,topn);
+      const L=Ls[u];
       $(id).innerHTML=L.length?L.map(swCard).join(""):'<div class="empty">No stocks meet all conditions right now.</div>'}
     $("sw_status").textContent="Done "+new Date().toLocaleTimeString()+" · "+rows.length+" stocks checked"+(fail?" ("+fail+" failed)":"")+ntxt;
   }catch(e){$("sw_status").textContent="Error: "+e.message}
   finally{swBusy=false;$("sw_go").disabled=false}
 }
 $("sw_go").onclick=swScan;
+$("sw_mode").onchange=swApplyMode;swApplyMode();
 
 let TAB=LS.g("ow_tab")==="s"?"s":"i";
 function showTab(t){TAB=t;LS.s("ow_tab",t);$("tab_i").hidden=t!=="i";$("tab_s").hidden=t!=="s";$("tb_i").className=t==="i"?"on":"";$("tb_s").className=t==="s"?"on":""}
