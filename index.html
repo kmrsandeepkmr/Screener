@@ -71,6 +71,10 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 </div>
 <div id="tab_s" class="sw" hidden>
 <div class="box">
+<div class="row"><label>Mode<select id="sw_mode" style="background:#0e141b;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px"><option value="trend">Trend (established)</option><option value="fresh">Fresh start (just turned up)</option></select></label>
+<label>Turn within last (candles)<input id="sw_win" type="number" min="4" max="40" value="20"></label>
+<label>Max % run from low<input id="sw_maxrun" type="number" step="0.5" value="8"></label></div>
+<div class="st">Fresh start: finds stocks that closed back above the fast EMA after a weak or flat period. 20 candles is about 2 weeks. It ignores the min EMA gap and slow-EMA rules.</div>
 <div class="row">
 <label>Short EMA<input id="sw_e0" type="number" value="9"></label>
 <label>Fast EMA<input id="sw_e1" type="number" value="21"></label>
@@ -79,6 +83,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label>Max % above fast EMA<input id="sw_maxext" type="number" step="0.5" value="4"></label>
 <label>Min EMA gap %<input id="sw_mingap" type="number" step="0.1" value="0.5"></label>
 <label>Min strength vs Nifty %<input id="sw_minrs" type="number" step="0.5" value="0"></label>
+<label>Candles to check<input id="sw_n" type="number" min="6" max="40" value="14"></label>
 <label>Show top<input id="sw_topn" type="number" value="5"></label>
 </div>
 <div class="row"><label style="flex-direction:row;align-items:center"><input type="checkbox" id="sw_req" checked style="width:auto"> price must be above the short EMA</label></div>
@@ -276,34 +281,57 @@ const SWC={};
 async function swCandles(key){const t=Date.now();if(SWC[key]&&t-SWC[key].t<15*60*1000)return SWC[key].c;
   const d=await jget("https://api.upstox.com/v3/historical-candle/"+encodeURIComponent(key)+"/hours/4/"+istDate(0)+"/"+istDate(-85));
   const c=(d.data.candles||[]).slice().reverse();SWC[key]={t,c};return c}
+function swFresh(c,ltp,nret,P){
+  const n=c.length;if(n<70)return null;
+  const cl=c.map(x=>x[4]),lo=c.map(x=>x[3]),vo=c.map(x=>x[5]);
+  const a=ema(cl,P.e1),s0=ema(cl,P.e0),l=n-1;
+  if(ltp<=a[l]||(P.req&&ltp<=s0[l]))return null;
+  let i=l;while(i>=0&&cl[i]>a[i])i--;
+  const t=i+1,age=l-t;
+  if(i<10||t>l||age>P.win)return null;
+  let below=0;for(let j=t-10;j<t;j++)if(cl[j]<=a[j])below++;
+  const base=below/10;if(base<0.5)return null;
+  const minLow=Math.min(...lo.slice(t-10)),run=(ltp-minLow)/minLow*100;if(run>P.maxrun)return null;
+  const ext=(ltp-a[l])/a[l]*100;if(ext>P.ext)return null;
+  const slope5=(a[l]-a[l-5])/a[l-5]*100;if(slope5<0)return null;
+  const N=P.n,ret=(ltp-cl[n-1-N])/cl[n-1-N]*100,rs=nret===null?null:ret-nret;
+  if(rs!==null&&rs<P.rs)return null;
+  const rvT=avg(vo.slice(t,l+1))/(avg(vo.slice(t-20,t))||1);
+  const score=(P.win-age)/P.win*25+25*(1-run/P.maxrun)+Math.min(rvT/1.5,1)*20+(rs===null?8:Math.min(Math.max(rs,0)/5,1)*15)+Math.min(slope5/1,1)*10+(base-0.5)/0.5*5;
+  return{fresh:true,score:Math.round(score),age,run,ext,rs,ret,rvT,slope5,base,setup:"Turned up ~"+(age/2).toFixed(1)+" days ago"};
+}
+function swFreshCard(r){const a=r.a;return `<div class="c"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${a.score}</span></div>
+<div>₹${r.ltp.toFixed(2)} · day ${f2(r.chg)} · <span class="tag">${a.setup}</span></div>
+<div class="m">Closed back above ${P_.e1} EMA ${a.age} candles ago after a weak or flat base (${Math.round(a.base*100)}% of the 10 candles before were below it) · only ${a.run.toFixed(1)}% above its recent low · ${a.ext.toFixed(2)}% above ${P_.e1} EMA · ${P_.e1} EMA ${f2(a.slope5)} over 5 candles · volume since turn ${a.rvT.toFixed(1)}x average · ${P_.n}-candle move ${f2(a.ret)}${a.rs!==null?" ("+f2(a.rs)+" vs Nifty)":""}</div></div>`}
 function swAnalyze(c,ltp,nret,P){
+  if(P.mode==="fresh")return swFresh(c,ltp,nret,P);
   const n=c.length;if(n<70)return null;
   const cl=c.map(x=>x[4]),hi=c.map(x=>x[2]),lo=c.map(x=>x[3]),vo=c.map(x=>x[5]);
   const a=ema(cl,P.e1),b=ema(cl,P.e2),s0=ema(cl,P.e0),l=n-1;
   const gap=(a[l]-b[l])/b[l]*100,s1=(a[l]-a[l-10])/a[l-10]*100,s2=(b[l]-b[l-10])/b[l-10]*100;
   if(gap<P.gap||s1<=0||s2<=0||ltp<=a[l]||s0[l]<=a[l]||(P.req&&ltp<=s0[l]))return null;
   const ext=(ltp-a[l])/a[l]*100;if(ext>P.ext)return null;
-  let up=0;for(let i=n-20;i<n;i++)if(cl[i]>a[i])up++;const share=up/20;if(share<0.7)return null;
-  const ret=(ltp-cl[n-21])/cl[n-21]*100,rs=nret===null?null:ret-nret;
+  const N=P.n;let up=0;for(let i=n-N;i<n;i++)if(cl[i]>a[i])up++;const share=up/N;if(share<0.7)return null;
+  const ret=(ltp-cl[n-1-N])/cl[n-1-N]*100,rs=nret===null?null:ret-nret;
   if(rs!==null&&rs<P.rs)return null;
-  const low6=Math.min(...lo.slice(-6)),h20=Math.max(...hi.slice(-20)),dh=Math.max(0,(h20-ltp)/h20*100);
+  const low6=Math.min(...lo.slice(-6)),h20=Math.max(...hi.slice(-N)),dh=Math.max(0,(h20-ltp)/h20*100);
   const pull=ext<=2&&low6<=a[l]*1.003,brk=dh<=0.7;if(!pull&&!brk)return null;
   const pp=pull?20*(1-ext/2):0,bp=brk?20*(1-dh/0.7):0;
   const rv=avg(vo.slice(-7,-1))/(avg(vo.slice(-27,-7))||1);
   const score=Math.min(gap/3,1)*20+Math.min(s1/2,1)*15+(rs===null?12:Math.min(Math.max(rs,0)/8,1)*25)+Math.max(pp,bp)+(share-0.7)/0.3*10+Math.min(rv/1.5,1)*10;
-  return{score:Math.round(score),gap,s1,ext,rs,ret,rv,share,setup:(bp>=pp&&brk)?"Near 10-day high":"Pullback to fast EMA"}}
+  return{score:Math.round(score),gap,s1,ext,rs,ret,rv,share,setup:(bp>=pp&&brk)?"Near "+N+"-candle high":"Pullback to fast EMA"}}
 const f2=x=>(x>=0?"+":"")+x.toFixed(2)+"%";
-function swCard(r){const a=r.a;return `<div class="c"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${a.score}</span></div>
+function swCard(r){const a=r.a;if(a.fresh)return swFreshCard(r);return `<div class="c"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${a.score}</span></div>
 <div>₹${r.ltp.toFixed(2)} · day ${f2(r.chg)} · <span class="tag">${a.setup}</span></div>
-<div class="m">${P_.e0} EMA above ${P_.e1} EMA above ${P_.e2} EMA (gap ${P_.e1}/${P_.e2}: ${a.gap.toFixed(2)}%, both rising) · ${a.ext.toFixed(2)}% above ${P_.e1} EMA · ~10-day move ${f2(a.ret)}${a.rs!==null?" ("+f2(a.rs)+" vs Nifty)":""} · volume ${a.rv.toFixed(1)}x average · ${Math.round(a.share*100)}% of last 20 candles above ${P_.e1} EMA</div></div>`}
-let P_={e0:9,e1:21,e2:50},swBusy=false;
+<div class="m">${P_.e0} EMA above ${P_.e1} EMA above ${P_.e2} EMA (gap ${P_.e1}/${P_.e2}: ${a.gap.toFixed(2)}%, both rising) · ${a.ext.toFixed(2)}% above ${P_.e1} EMA · ${P_.n}-candle move ${f2(a.ret)}${a.rs!==null?" ("+f2(a.rs)+" vs Nifty)":""} · volume ${a.rv.toFixed(1)}x average · ${Math.round(a.share*100)}% of last ${P_.n} candles above ${P_.e1} EMA</div></div>`}
+let P_={n:14,e0:9,e1:21,e2:50},swBusy=false;
 async function swScan(){
   if(swBusy)return;swBusy=true;$("sw_go").disabled=true;
   try{
     if(!$("tok").value.trim()){$("sw_status").textContent="Token needed.";return}
     LS.s("ow_tok",$("tok").value.trim());LS.s("ow_n5",$("n5").value);
     const g=i=>+$(i).value;
-    const P={e0:Math.max(2,g("sw_e0")||9),req:$("sw_req").checked,e1:Math.max(2,g("sw_e1")||21),e2:Math.max(2,g("sw_e2")||50),gap:g("sw_mingap"),ext:g("sw_maxext")||4,rs:g("sw_minrs")};P_=P;
+    const P={mode:$("sw_mode").value,win:Math.min(40,Math.max(4,Math.round(g("sw_win")||20))),maxrun:g("sw_maxrun")||8,n:Math.min(40,Math.max(6,Math.round(g("sw_n")||14))),e0:Math.max(2,g("sw_e0")||9),req:$("sw_req").checked,e1:Math.max(2,g("sw_e1")||21),e2:Math.max(2,g("sw_e2")||50),gap:g("sw_mingap"),ext:g("sw_maxext")||4,rs:g("sw_minrs")};P_=P;
     const minP=g("sw_minp"),topn=g("sw_topn")||5;
     const inst=await instruments(),eq=inst.eq;
     const U={fno:new Set(inst.fno),n5:new Set(parseList($("n5").value).filter(s=>eq[s]))};
@@ -315,7 +343,7 @@ async function swScan(){
     let nret=null,ntxt="";
     try{const nq=Object.entries(q).find(([k])=>k.indexOf("NSE_INDEX")===0)[1];
       const nc=(await swCandles("NSE_INDEX|Nifty 50")).map(x=>x[4]);
-      nret=(nq.last_price-nc[nc.length-21])/nc[nc.length-21]*100;
+      nret=(nq.last_price-nc[nc.length-1-P.n])/nc[nc.length-1-P.n]*100;
       const e1=ema(nc,P.e1),e2=ema(nc,P.e2),l=nc.length-1;
       ntxt=" · Nifty "+(nq.last_price>e1[l]?"above":"below")+" "+P.e1+" EMA, "+P.e1+" EMA "+(e1[l]>e2[l]?"above":"below")+" "+P.e2+" EMA"}catch(e){nret=null}
     const rows=[];
