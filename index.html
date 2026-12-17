@@ -74,9 +74,11 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <div id="tab_n" class="sw" hidden>
 <div class="box">
 <div class="row">
-<label>1st candle close beyond 2-day high/low %<input id="ns_brk" type="number" step="0.1" value="1"></label>
+<label>Bullish: min % above 2-day high<input id="ns_bmin" type="number" step="0.1" value="1"></label>
+<label>Bullish: max % above 2-day high<input id="ns_bmax" type="number" step="0.1" value="3"></label>
+<label>Bearish: max % below 2-day low<input id="ns_smax" type="number" step="0.1" value="1"></label>
 <label>2nd candle max move beyond 1st close %<input id="ns_sec" type="number" step="0.1" value="0.3"></label>
-<label>EMA period<input id="ns_ema" type="number" value="9"></label>
+<label>EMA period<input id="ns_ema" type="number" value="5"></label>
 <label>1st candle volume vs 2-day average (x)<input id="ns_vol" type="number" step="0.1" value="1"></label>
 <label>Min price<input id="ns_minp" type="number" value="50"></label>
 <label>Show top<input id="ns_topn" type="number" value="10"></label>
@@ -84,7 +86,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <div class="row"><button id="ns_go">Scan now</button>
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="ns_any" style="width:auto"> ignore market hours</label></div>
 <div class="st" id="ns_status">Tap Scan now. For final results, scan after 9:25 AM IST, when the 2nd candle is complete.</div>
-<div class="st">Bullish: 1st 5-minute candle closes above the highest high of the previous 2 days by the set %, the 1st and 2nd candle closes above the EMA (the live price is not used), 2nd candle high no more than the set % above the 1st close, the 2nd candle must not break the 1st candle low, and the 1st candle volume must be above the average 5-minute volume of the last 2 days. Bearish is the exact reverse: close below the 2-day low, candle closes below the EMA, 2nd candle low no more than the set % below the 1st close, and the 2nd candle must not break the 1st candle high.</div>
+<div class="st">Bullish: the 1st 5-minute candle is green and closes above the highest high of the previous 2 days by at least the min % and at most the max %; the 1st and 2nd candle closes are above the EMA; the 2nd candle high is no more than the set % above the 1st close and its low does not break the 1st candle low; the 1st candle volume is above the 2-day average. Bearish: the 1st candle is red and closes below the lowest low of the previous 2 days but no more than the set % below it; the candle closes are below the EMA; the 2nd candle low is no more than the set % below the 1st close and its high does not break the 1st candle high; same volume rule.</div>
 </div>
 <h2>F&amp;O stocks <span class="st" id="ns_c_fno"></span></h2>
 <div class="grid"><div><h3>Bullish</h3><div id="ns_fno_bull"></div></div><div><h3>Bearish</h3><div id="ns_fno_bear"></div></div></div>
@@ -452,18 +454,20 @@ function nsAnalyze(td,h,ltp,P,side){
   const ds=Object.keys(days).sort().slice(-2);if(ds.length<2)return null;
   const prev=ds.flatMap(d=>days[d]),avgV2=avg(prev.map(x=>x[5]));
   const lvl=sg>0?Math.max(...prev.map(x=>x[2])):Math.min(...prev.map(x=>x[3]));
-  const margin=sg>0?(f[4]/lvl-1)*100:(lvl/f[4]-1)*100;if(margin<P.brk)return null;
+  const margin=sg>0?(f[4]/lvl-1)*100:(lvl/f[4]-1)*100;
+  if(sg>0?(margin<P.bmin||margin>P.bmax):(margin<=0||margin>P.smax))return null;
+  if(sg>0?f[4]<=f[1]:f[4]>=f[1])return null;
   let sec=null;
   if(td.length>1&&tm(td[1])==="09:20"){sec=sg>0?(td[1][2]/f[4]-1)*100:(1-td[1][3]/f[4])*100;if(sec>P.sec)return null;if(sg>0?td[1][3]<f[3]:td[1][2]>f[2])return null}
   const wcl=h.slice(-60).map(x=>x[4]),base=wcl.length,e=ema(wcl.concat(td.slice(0,2).map(x=>x[4])),P.ema);
   const c2=td.length>1&&tm(td[1])==="09:20"&&new Date(td[1][0]).getTime()+3e5<=Date.now(),nchk=c2?2:1;let gapE=0;
   for(let k=0;k<nchk;k++){if(sg*(td[k][4]-e[base+k])<=0)return null;gapE=sg*(td[k][4]/e[base+k]-1)*100}
   const vr=f[5]/(avgV2||1);if(vr<P.vol)return null;
-  return{side,score:Math.round(Math.min(margin/3,1)*40+Math.min(vr/3,1)*40+Math.min(gapE,1)*20),margin,sec,gapE,nchk,vr,lvl,fc:f[4],ema:P.ema};
+  return{side,score:Math.round(Math.min(margin/(sg>0?3:1),1)*40+Math.min(vr/3,1)*40+Math.min(gapE,1)*20),margin,sec,gapE,nchk,fin:c2,vr,lvl,fc:f[4],ema:P.ema};
 }
 function nsCard(r){const a=r.a,b=a.side==="bull";return `<div class="c ${b?"bull":"bear"}"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${a.score}</span></div>
 <div>₹${r.ltp.toFixed(2)} · day ${f2(r.chg)}</div>
-<div class="m">1st candle closed ₹${a.fc.toFixed(2)}, ${a.margin.toFixed(2)}% ${b?"above the 2-day high":"below the 2-day low"} ₹${a.lvl.toFixed(2)} · ${a.sec===null?"2nd candle not formed yet":"2nd candle "+(b?"high ":"low ")+a.sec.toFixed(2)+"% "+(b?"above":"below")+" 1st close, "+(b?"low held above the 1st candle low":"high stayed below the 1st candle high")} · ${a.nchk===2?"1st and 2nd candle closes":"1st candle close"} ${b?"above":"below"} the ${a.ema} EMA (latest close ${a.gapE.toFixed(2)}% ${b?"above":"below"})${a.nchk===1?", 2nd candle not complete yet":""} · 1st candle volume ${a.vr.toFixed(1)}x the 2-day average</div></div>`}
+<div class="m">1st candle closed ₹${a.fc.toFixed(2)}, ${b?"green":"red"} candle, ${a.margin.toFixed(2)}% ${b?"above the 2-day high":"below the 2-day low"} ₹${a.lvl.toFixed(2)} · ${a.sec===null?"2nd candle not formed yet":"2nd candle "+(b?"high ":"low ")+a.sec.toFixed(2)+"% "+(b?"above":"below")+" 1st close, "+(b?"low held above the 1st candle low":"high stayed below the 1st candle high")+(a.fin?"":" (2nd candle still forming, rescan after 9:25)")} · ${a.nchk===2?"1st and 2nd candle closes":"1st candle close"} ${b?"above":"below"} the ${a.ema} EMA (latest close ${a.gapE.toFixed(2)}% ${b?"above":"below"})${a.nchk===1?", 2nd candle not complete yet":""} · 1st candle volume ${a.vr.toFixed(1)}x the 2-day average</div></div>`}
 async function nsScan(){
   if(nsBusy)return;nsBusy=true;$("ns_go").disabled=true;
   try{
@@ -474,7 +478,7 @@ async function nsScan(){
       if(mins<560){$("ns_status").textContent="Wait for the 9:20 AM IST candle to close, then scan.";return}
       if(mins>930){$("ns_status").textContent="Market is closed. Tick 'ignore market hours' to scan today's data.";return}}
     const g=i=>+$(i).value;
-    const P={brk:g("ns_brk"),sec:g("ns_sec"),ema:Math.max(2,Math.round(g("ns_ema"))||9),vol:g("ns_vol")};
+    const P={bmin:g("ns_bmin"),bmax:g("ns_bmax")||3,smax:g("ns_smax")||1,sec:g("ns_sec"),ema:Math.max(2,Math.round(g("ns_ema"))||5),vol:g("ns_vol")};
     const minP=g("ns_minp"),topn=g("ns_topn")||10;
     const inst=await instruments(),eq=inst.eq;
     const U={fno:new Set(inst.fno),n5:new Set(parseList($("n5").value).filter(s=>eq[s]))};
@@ -487,11 +491,11 @@ async function nsScan(){
     for(const k in q){const x=q[k],o=x.ohlc;if(!o)continue;const ltp=x.last_price,prev=ltp-x.net_change;
       if(ltp<minP)continue;
       const r={sym:k.split(":")[1],key:x.instrument_token,ltp,chg:x.net_change/prev*100,up:o.high/prev,dn:o.low/prev,sides:[]};
-      if(o.high>=prev*(1+P.brk/100))r.sides.push("bull");
-      if(o.low<=prev*(1-P.brk/100))r.sides.push("bear");
+      if(o.high>=prev*(1+P.bmin/100))r.sides.push("bull");
+      if(o.low<prev)r.sides.push("bear");
       if(r.sides.length)(r.sides[0]==="bull"?bullL:bearL).push(r)}
     bullL.sort((a,b)=>b.up-a.up);bearL.sort((a,b)=>a.dn-b.dn);
-    const cand=[...bullL.slice(0,100),...bearL.slice(0,100)],work=cand.slice();
+    const cand=[...bullL.slice(0,200),...bearL.slice(0,200)],work=cand.slice();
     const res={fno_bull:[],fno_bear:[],n5_bull:[],n5_bear:[]};let done=0,fail=0,firstErr="";
     const worker=async()=>{while(work.length){const r=work.shift();
       try{const td=await candles(r.key),w=await warm(r.key);
@@ -504,7 +508,7 @@ async function nsScan(){
     for(const k in res){
       const L=res[k].sort((x,y)=>y.a.score-x.a.score).slice(0,topn);
       $("ns_"+k).innerHTML=L.length?L.map(nsCard).join(""):'<div class="empty">No stocks meet all conditions right now.</div>'}
-    $("ns_status").textContent="Updated "+new Date().toLocaleTimeString()+" · "+cand.length+" stocks that moved "+P.brk+"%+ beyond yesterday's close were checked in detail"+(fail?" ("+fail+" failed)":"");
+    $("ns_status").textContent="Updated "+new Date().toLocaleTimeString()+" · "+cand.length+" stocks were checked in detail"+(fail?" ("+fail+" failed)":"")+(istMins()<565?" · scanned before 9:25, so the 2nd candle was still forming. Rescan after 9:25 for final results.":"");
   }catch(e){$("ns_status").textContent="Error: "+e.message}
   finally{nsBusy=false;$("ns_go").disabled=false}
 }
