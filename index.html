@@ -83,13 +83,13 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label>Bullish: max day gain %<input id="bo_maxup" type="number" step="0.5" value="5"></label>
 <label>Bearish: max day fall %<input id="bo_maxdn" type="number" step="0.5" value="4"></label>
 <label>Show top (each list)<input id="bo_topn" type="number" value="10"></label>
-<label>Refresh (minutes)<input id="bo_ivl" type="number" min="1" value="5"></label>
+<label>Auto-refresh delay after candle close (sec)<input id="bo_dly" type="number" min="3" max="120" value="10"></label>
 </div>
 <div class="row"><button id="bo_go">Scan now</button>
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="bo_auto" checked style="width:auto"> auto-refresh</label>
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="bo_any" style="width:auto"> ignore market hours</label></div>
 <div class="st" id="bo_status">Tap Scan now after 9:35 AM IST (it needs at least 4 completed 5-minute candles).</div>
-<div class="st">Bullish: the latest completed 5-minute candle closes above the highest high of all earlier candles today, the last 3 candle closes are above the EMA, the breakout candle volume is above both the previous day's average 5-minute volume and the minimum volume, and the live price is above VWAP. Bearish: the latest completed candle closes below the lowest low of all earlier candles today, the last 3 candle closes are below the EMA, the same volume rules apply, and the live price is below VWAP. Stocks already up more than the set % (bullish, default 5%) or down more than the set % (bearish, default 4%) on the day are left out. Signals only change when a 5-minute candle closes, so the page refreshes every 5 minutes.</div>
+<div class="st">Bullish: the latest completed 5-minute candle closes above the highest high of all earlier candles today, the last 3 candle closes are above the EMA, the breakout candle volume is above both the previous day's average 5-minute volume and the minimum volume, and the live price is above VWAP. Bearish: the latest completed candle closes below the lowest low of all earlier candles today, the last 3 candle closes are below the EMA, the same volume rules apply, and the live price is below VWAP. Stocks already up more than the set % (bullish, default 5%) or down more than the set % (bearish, default 4%) on the day are left out. Signals only change when a 5-minute candle closes, so with auto-refresh on, the page scans a few seconds after each 5-minute candle closes (for example 9:40:10, 9:45:10).</div>
 </div>
 <div class="g2">
 <div><h2>F&amp;O <span class="st" id="bo_c_fno"></span></h2>
@@ -537,7 +537,8 @@ async function boScan(){
   finally{boBusy=false;$("bo_go").disabled=false}
 }
 $("bo_go").onclick=boScan;
-(function bloop(){setTimeout(()=>{if(TAB==="b"&&!boBusy&&$("bo_auto").checked&&$("tok").value.trim())boScan();bloop()},Math.max(1,+$("bo_ivl").value||5)*60000)})();
+function boNextDelay(now,dlySec){return 300000-(now%300000)+dlySec*1000}
+(function bloop(){setTimeout(()=>{if(TAB==="b"&&!boBusy&&$("bo_auto").checked&&$("tok").value.trim())boScan();bloop()},boNextDelay(Date.now(),Math.min(120,Math.max(3,+$("bo_dly").value||10))))})();
 let TAB=["i","b","s"].includes(LS.g("ow_tab"))?LS.g("ow_tab"):"i";
 function showTab(t){TAB=t;LS.s("ow_tab",t);for(const x of ["i","b","s"]){$("tab_"+x).hidden=t!==x;$("tb_"+x).className=t===x?"on":""}}
 $("tb_i").onclick=()=>showTab("i");$("tb_b").onclick=()=>showTab("b");$("tb_s").onclick=()=>showTab("s");showTab(TAB);
