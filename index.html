@@ -100,6 +100,8 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label>EMA period<input id="bo_ema" type="number" value="5"></label>
 <label>Last candles on EMA side<input id="bo_n" type="number" min="1" max="6" value="3"></label>
 <label>Min price<input id="bo_minp" type="number" value="50"></label>
+<label>Breakout volume vs previous day average (x)<input id="bo_vx" type="number" step="0.1" value="1"></label>
+<label>Min breakout candle volume<input id="bo_vmin" type="number" step="1000" value="25000"></label>
 <label>Show top (each list)<input id="bo_topn" type="number" value="10"></label>
 <label>Refresh (minutes)<input id="bo_ivl" type="number" min="1" value="5"></label>
 </div>
@@ -107,7 +109,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="bo_auto" checked style="width:auto"> auto-refresh</label>
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="bo_any" style="width:auto"> ignore market hours</label></div>
 <div class="st" id="bo_status">Tap Scan now after 9:35 AM IST (it needs at least 4 completed 5-minute candles).</div>
-<div class="st">Bullish: the latest completed 5-minute candle closes above the highest high of all earlier candles today, and the last 3 candle closes are above the EMA. Bearish: the latest completed candle closes below the lowest low of all earlier candles today, and the last 3 candle closes are below the EMA. Signals only change when a 5-minute candle closes, so the page refreshes every 5 minutes.</div>
+<div class="st">Bullish: the latest completed 5-minute candle closes above the highest high of all earlier candles today, the last 3 candle closes are above the EMA, and the breakout candle volume is above both the previous day's average 5-minute volume and the minimum volume. Bearish: the latest completed candle closes below the lowest low of all earlier candles today, the last 3 candle closes are below the EMA, and the same volume rules apply. Signals only change when a 5-minute candle closes, so the page refreshes every 5 minutes.</div>
 </div>
 <div class="g2">
 <div><h2>F&amp;O <span class="st" id="bo_c_fno"></span></h2>
@@ -554,13 +556,17 @@ function boAnalyze(td,w,P,side){
   const margin=sg>0?(last[4]/lvl-1)*100:(lvl/last[4]-1)*100;if(margin<=0)return null;
   const wc=w.c.map(x=>x[4]),base=wc.length,e=ema(wc.concat(cd.map(x=>x[4])),P.ema);
   for(let k=0;k<P.n;k++)if(sg*(cd[L-k][4]-e[base+L-k])<=0)return null;
-  const gapE=sg*(last[4]/e[base+L]-1)*100,vr=last[5]/(avg(cd.map(x=>x[5]))||1);
+  const dd=w.h.map(x=>String(x[0]).slice(0,10)),pd=dd.length?dd[dd.length-1]:null;
+  if(!pd)return null;
+  const avgPre=avg(w.h.filter(x=>String(x[0]).slice(0,10)===pd).map(x=>x[5])),vr=last[5]/(avgPre||1);
+  if(vr<=P.vx||last[5]<=P.vmin)return null;
+  const gapE=sg*(last[4]/e[base+L]-1)*100;
   const t=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(new Date(last[0]).getTime()+3e5));
-  return{side,score:Math.round(Math.min(margin,1)*40+Math.min(gapE,1)*30+Math.min(vr/3,1)*30),margin,gapE,vr,lvl,close:last[4],t,n:P.n,ema:P.ema};
+  return{side,score:Math.round(Math.min(margin,1)*40+Math.min(gapE,1)*30+Math.min(vr/3,1)*30),margin,gapE,vr,lvl,close:last[4],t,n:P.n,ema:P.ema,vol:last[5]};
 }
 function boCard(r){const a=r.a,b=a.side==="bull";return `<div class="c ${b?"bull":"bear"}"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${a.score}</span></div>
 <div>₹${r.ltp.toFixed(2)} · day ${f2(r.chg)} · signal candle closed ${a.t}</div>
-<div class="m">Candle closed ₹${a.close.toFixed(2)}, ${a.margin.toFixed(2)}% ${b?"above the earlier day high":"below the earlier day low"} ₹${a.lvl.toFixed(2)} · last ${a.n} candle closes ${b?"above":"below"} the ${a.ema} EMA (latest ${a.gapE.toFixed(2)}% ${b?"above":"below"}) · volume ${a.vr.toFixed(1)}x today's average</div></div>`}
+<div class="m">Candle closed ₹${a.close.toFixed(2)}, ${a.margin.toFixed(2)}% ${b?"above the earlier day high":"below the earlier day low"} ₹${a.lvl.toFixed(2)} · last ${a.n} candle closes ${b?"above":"below"} the ${a.ema} EMA (latest ${a.gapE.toFixed(2)}% ${b?"above":"below"}) · breakout candle volume ${Math.round(a.vol).toLocaleString("en-IN")} shares, ${a.vr.toFixed(1)}x the previous day's average 5-minute candle</div></div>`}
 function boLoad(){const d=new Date().toDateString();try{const c=JSON.parse(LS.g("ow_seen_bo")||"null");if(c&&c.d===d)return c}catch(e){}return{d,items:{}}}
 function boRenderSeen(seen,live){
   const all=Object.entries(seen.items).sort((x,y)=>y[1].ts-x[1].ts);
@@ -581,7 +587,7 @@ async function boScan(){
       if(mins<575){$("bo_status").textContent="Wait until 9:35 AM IST, when 4 five-minute candles have closed.";return}
       if(mins>930){$("bo_status").textContent="Market is closed. Tick 'ignore market hours' to scan today's data.";return}}
     const g=i=>+$(i).value;
-    const P={ema:Math.max(2,Math.round(g("bo_ema"))||5),n:Math.min(6,Math.max(1,Math.round(g("bo_n"))||3))};
+    const P={ema:Math.max(2,Math.round(g("bo_ema"))||5),n:Math.min(6,Math.max(1,Math.round(g("bo_n"))||3)),vx:g("bo_vx")||0,vmin:g("bo_vmin")||0};
     const tol=g("bo_tol")||0.5,minP=g("bo_minp"),topn=g("bo_topn")||10;
     const inst=await instruments(),eq=inst.eq;
     const U={fno:new Set(inst.fno),n5:new Set(parseList($("n5").value).filter(s=>eq[s]))};
