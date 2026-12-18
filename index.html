@@ -102,6 +102,8 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label>Min price<input id="bo_minp" type="number" value="50"></label>
 <label>Breakout volume vs previous day average (x)<input id="bo_vx" type="number" step="0.1" value="1"></label>
 <label>Min breakout candle volume<input id="bo_vmin" type="number" step="1000" value="25000"></label>
+<label>Bullish: max day gain %<input id="bo_maxup" type="number" step="0.5" value="5"></label>
+<label>Bearish: max day fall %<input id="bo_maxdn" type="number" step="0.5" value="4"></label>
 <label>Show top (each list)<input id="bo_topn" type="number" value="10"></label>
 <label>Refresh (minutes)<input id="bo_ivl" type="number" min="1" value="5"></label>
 </div>
@@ -109,7 +111,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="bo_auto" checked style="width:auto"> auto-refresh</label>
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="bo_any" style="width:auto"> ignore market hours</label></div>
 <div class="st" id="bo_status">Tap Scan now after 9:35 AM IST (it needs at least 4 completed 5-minute candles).</div>
-<div class="st">Bullish: the latest completed 5-minute candle closes above the highest high of all earlier candles today, the last 3 candle closes are above the EMA, the breakout candle volume is above both the previous day's average 5-minute volume and the minimum volume, and the live price is above VWAP. Bearish: the latest completed candle closes below the lowest low of all earlier candles today, the last 3 candle closes are below the EMA, the same volume rules apply, and the live price is below VWAP. Signals only change when a 5-minute candle closes, so the page refreshes every 5 minutes.</div>
+<div class="st">Bullish: the latest completed 5-minute candle closes above the highest high of all earlier candles today, the last 3 candle closes are above the EMA, the breakout candle volume is above both the previous day's average 5-minute volume and the minimum volume, and the live price is above VWAP. Bearish: the latest completed candle closes below the lowest low of all earlier candles today, the last 3 candle closes are below the EMA, the same volume rules apply, and the live price is below VWAP. Stocks already up more than the set % (bullish, default 5%) or down more than the set % (bearish, default 4%) on the day are left out. Signals only change when a 5-minute candle closes, so the page refreshes every 5 minutes.</div>
 </div>
 <div class="g2">
 <div><h2>F&amp;O <span class="st" id="bo_c_fno"></span></h2>
@@ -590,7 +592,7 @@ async function boScan(){
       if(mins>930){$("bo_status").textContent="Market is closed. Tick 'ignore market hours' to scan today's data.";return}}
     const g=i=>+$(i).value;
     const P={ema:Math.max(2,Math.round(g("bo_ema"))||5),n:Math.min(6,Math.max(1,Math.round(g("bo_n"))||3)),vx:g("bo_vx")||0,vmin:g("bo_vmin")||0};
-    const tol=g("bo_tol")||0.5,minP=g("bo_minp"),topn=g("bo_topn")||10;
+    const tol=g("bo_tol")||0.5,minP=g("bo_minp"),topn=g("bo_topn")||10,maxUp=g("bo_maxup")||5,maxDn=g("bo_maxdn")||4;
     const inst=await instruments(),eq=inst.eq;
     const U={fno:new Set(inst.fno),n5:new Set(parseList($("n5").value).filter(s=>eq[s]))};
     $("bo_c_fno").textContent="("+U.fno.size+" scanned)";$("bo_c_n5").textContent="("+U.n5.size+" scanned"+(U.n5.size?"":" - load the Nifty 500 list")+")";
@@ -602,7 +604,7 @@ async function boScan(){
     for(const k in q){const x=q[k],o=x.ohlc;if(!o)continue;const ltp=x.last_price,prev=ltp-x.net_change,sym=k.split(":")[1];PX[sym]=ltp;
       if(ltp<minP)continue;
       const r={sym,key:x.instrument_token,ltp,chg:x.net_change/prev*100,hiD:(o.high-ltp)/o.high*100,loD:(ltp-o.low)/o.low*100};
-      if(r.hiD<=tol)bullL.push(r);if(r.loD<=tol)bearL.push(r)}
+      if(r.hiD<=tol&&r.chg<=maxUp)bullL.push(r);if(r.loD<=tol&&r.chg>=-maxDn)bearL.push(r)}
     bullL.sort((a,b)=>a.hiD-b.hiD);bearL.sort((a,b)=>a.loD-b.loD);
     const cand=[...bullL.slice(0,80).map(r=>({r,side:"bull"})),...bearL.slice(0,80).map(r=>({r,side:"bear"}))],work=cand.slice();
     const res={fno_bull:[],fno_bear:[],n5_bull:[],n5_bear:[]};let done=0,fail=0,firstErr="";
