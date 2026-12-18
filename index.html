@@ -109,7 +109,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="bo_auto" checked style="width:auto"> auto-refresh</label>
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="bo_any" style="width:auto"> ignore market hours</label></div>
 <div class="st" id="bo_status">Tap Scan now after 9:35 AM IST (it needs at least 4 completed 5-minute candles).</div>
-<div class="st">Bullish: the latest completed 5-minute candle closes above the highest high of all earlier candles today, the last 3 candle closes are above the EMA, and the breakout candle volume is above both the previous day's average 5-minute volume and the minimum volume. Bearish: the latest completed candle closes below the lowest low of all earlier candles today, the last 3 candle closes are below the EMA, and the same volume rules apply. Signals only change when a 5-minute candle closes, so the page refreshes every 5 minutes.</div>
+<div class="st">Bullish: the latest completed 5-minute candle closes above the highest high of all earlier candles today, the last 3 candle closes are above the EMA, the breakout candle volume is above both the previous day's average 5-minute volume and the minimum volume, and the live price is above VWAP. Bearish: the latest completed candle closes below the lowest low of all earlier candles today, the last 3 candle closes are below the EMA, the same volume rules apply, and the live price is below VWAP. Signals only change when a 5-minute candle closes, so the page refreshes every 5 minutes.</div>
 </div>
 <div class="g2">
 <div><h2>F&amp;O <span class="st" id="bo_c_fno"></span></h2>
@@ -548,7 +548,7 @@ async function nsScan(){
 $("ns_go").onclick=nsScan;
 // ---- Day high/low breakout scan ----
 let boBusy=false;
-function boAnalyze(td,w,P,side){
+function boAnalyze(td,w,P,side,ltp){
   const sg=side==="bull"?1:-1,cd=td.filter(x=>new Date(x[0]).getTime()+3e5<=Date.now());
   if(cd.length<P.n+1)return null;
   const L=cd.length-1,last=cd[L],pre=cd.slice(0,L);
@@ -558,15 +558,17 @@ function boAnalyze(td,w,P,side){
   for(let k=0;k<P.n;k++)if(sg*(cd[L-k][4]-e[base+L-k])<=0)return null;
   const dd=w.h.map(x=>String(x[0]).slice(0,10)),pd=dd.length?dd[dd.length-1]:null;
   if(!pd)return null;
+  let pv=0,vv=0;td.forEach(x=>{pv+=(x[2]+x[3]+x[4])/3*x[5];vv+=x[5]});
+  const vwap=vv?pv/vv:null;if(vwap===null||sg*(ltp-vwap)<=0)return null;
   const avgPre=avg(w.h.filter(x=>String(x[0]).slice(0,10)===pd).map(x=>x[5])),vr=last[5]/(avgPre||1);
   if(vr<=P.vx||last[5]<=P.vmin)return null;
   const gapE=sg*(last[4]/e[base+L]-1)*100;
   const t=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(new Date(last[0]).getTime()+3e5));
-  return{side,score:Math.round(Math.min(margin,1)*40+Math.min(gapE,1)*30+Math.min(vr/3,1)*30),margin,gapE,vr,lvl,close:last[4],t,n:P.n,ema:P.ema,vol:last[5]};
+  return{side,score:Math.round(Math.min(margin,1)*40+Math.min(gapE,1)*30+Math.min(vr/3,1)*30),margin,gapE,vr,lvl,close:last[4],t,n:P.n,ema:P.ema,vol:last[5],vwap,ltp};
 }
 function boCard(r){const a=r.a,b=a.side==="bull";return `<div class="c ${b?"bull":"bear"}"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${a.score}</span></div>
 <div>₹${r.ltp.toFixed(2)} · day ${f2(r.chg)} · signal candle closed ${a.t}</div>
-<div class="m">Candle closed ₹${a.close.toFixed(2)}, ${a.margin.toFixed(2)}% ${b?"above the earlier day high":"below the earlier day low"} ₹${a.lvl.toFixed(2)} · last ${a.n} candle closes ${b?"above":"below"} the ${a.ema} EMA (latest ${a.gapE.toFixed(2)}% ${b?"above":"below"}) · breakout candle volume ${Math.round(a.vol).toLocaleString("en-IN")} shares, ${a.vr.toFixed(1)}x the previous day's average 5-minute candle</div></div>`}
+<div class="m">Candle closed ₹${a.close.toFixed(2)}, ${a.margin.toFixed(2)}% ${b?"above the earlier day high":"below the earlier day low"} ₹${a.lvl.toFixed(2)} · last ${a.n} candle closes ${b?"above":"below"} the ${a.ema} EMA (latest ${a.gapE.toFixed(2)}% ${b?"above":"below"}) · breakout candle volume ${Math.round(a.vol).toLocaleString("en-IN")} shares, ${a.vr.toFixed(1)}x the previous day's average 5-minute candle · live price ${((a.ltp/a.vwap-1)*100*(b?1:-1)).toFixed(2)}% ${b?'above':'below'} VWAP ₹${a.vwap.toFixed(2)}</div></div>`}
 function boLoad(){const d=new Date().toDateString();try{const c=JSON.parse(LS.g("ow_seen_bo")||"null");if(c&&c.d===d)return c}catch(e){}return{d,items:{}}}
 function boRenderSeen(seen,live){
   const all=Object.entries(seen.items).sort((x,y)=>y[1].ts-x[1].ts);
@@ -605,7 +607,7 @@ async function boScan(){
     const cand=[...bullL.slice(0,80).map(r=>({r,side:"bull"})),...bearL.slice(0,80).map(r=>({r,side:"bear"}))],work=cand.slice();
     const res={fno_bull:[],fno_bear:[],n5_bull:[],n5_bear:[]};let done=0,fail=0,firstErr="";
     const worker=async()=>{while(work.length){const it=work.shift(),r=it.r;
-      try{const td=await candles(r.key),w=await warm(r.key),a=boAnalyze(td,w,P,it.side);
+      try{const td=await candles(r.key),w=await warm(r.key),a=boAnalyze(td,w,P,it.side,r.ltp);
         if(a){const o={...r,a};if(U.fno.has(r.sym))res["fno_"+it.side].push(o);if(U.n5.has(r.sym))res["n5_"+it.side].push(o)}}
       catch(e){fail++;if(!firstErr)firstErr=e.message}
       done++;if(done%10===0)$("bo_status").textContent="Checking 5-minute candles: "+done+" of "+cand.length+"...";await wait(600)}};
