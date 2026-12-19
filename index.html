@@ -75,14 +75,14 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <div class="box">
 <div class="row">
 <label>Near day high/low within %<input id="bo_tol" type="number" step="0.1" value="0.5"></label>
-<label>EMA period<input id="bo_ema" type="number" value="5"></label>
+<label>EMA period<input id="bo_ema" type="number" value="9"></label>
 <label>Last candles on EMA side<input id="bo_n" type="number" min="1" max="6" value="3"></label>
 <label>Min price<input id="bo_minp" type="number" value="50"></label>
-<label>Breakout volume vs previous day average (x)<input id="bo_vx" type="number" step="0.1" value="1"></label>
-<label>Min breakout candle volume<input id="bo_vmin" type="number" step="1000" value="25000"></label>
+<label>Breakout volume vs previous day average (x)<input id="bo_vx" type="number" step="0.1" value="4"></label>
+<label>Min breakout candle volume<input id="bo_vmin" type="number" step="1000" value="30000"></label>
 <label>Bullish: max day gain %<input id="bo_maxup" type="number" step="0.5" value="5"></label>
 <label>Bearish: max day fall %<input id="bo_maxdn" type="number" step="0.5" value="4"></label>
-<label>Show top (each list)<input id="bo_topn" type="number" value="10"></label>
+<label>Show top (each list)<input id="bo_topn" type="number" value="5"></label>
 <label>Auto-refresh delay after candle close (sec)<input id="bo_dly" type="number" min="3" max="120" value="10"></label>
 </div>
 <div class="row"><button id="bo_go">Scan now</button>
@@ -499,8 +499,8 @@ async function boScan(){
       if(mins<575){$("bo_status").textContent="Wait until 9:35 AM IST, when 4 five-minute candles have closed.";return}
       if(mins>930){$("bo_status").textContent="Market is closed. Tick 'ignore market hours' to scan today's data.";return}}
     const g=i=>+$(i).value;
-    const P={ema:Math.max(2,Math.round(g("bo_ema"))||5),n:Math.min(6,Math.max(1,Math.round(g("bo_n"))||3)),vx:g("bo_vx")||0,vmin:g("bo_vmin")||0};
-    const tol=g("bo_tol")||0.5,minP=g("bo_minp"),topn=g("bo_topn")||10,maxUp=g("bo_maxup")||5,maxDn=g("bo_maxdn")||4;
+    const P={ema:Math.max(2,Math.round(g("bo_ema"))||9),n:Math.min(6,Math.max(1,Math.round(g("bo_n"))||3)),vx:g("bo_vx")||0,vmin:g("bo_vmin")||0};
+    const tol=g("bo_tol")||0.5,minP=g("bo_minp"),topn=g("bo_topn")||5,maxUp=g("bo_maxup")||5,maxDn=g("bo_maxdn")||4;
     const inst=await instruments(),eq=inst.eq;
     const U={fno:new Set(inst.fno),n5:new Set(parseList($("n5").value).filter(s=>eq[s]))};
     $("bo_c_fno").textContent="("+U.fno.size+" scanned)";$("bo_c_n5").textContent="("+U.n5.size+" scanned"+(U.n5.size?"":" - load the Nifty 500 list")+")";
