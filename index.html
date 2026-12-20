@@ -118,15 +118,16 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label>VWAP hold: min % of candles on the right side<input id="af_hold" type="number" min="0" max="100" value="80"></label>
 <label>Max gap up/down %<input id="af_gap" type="number" step="0.5" value="5"></label>
 <label>Min price<input id="af_minp" type="number" value="50"></label>
-<label>Show top (each list)<input id="af_topn" type="number" value="3"></label>
+<label>Show top (each list)<input id="af_topn" type="number" value="10"></label>
 <label>Auto-refresh delay after candle close (sec)<input id="af_dly" type="number" min="3" max="120" value="10"></label>
 <label>No new scans after (IST)<input id="af_cut" type="time" value="13:00" style="width:110px"></label>
 </div>
 <div class="row"><button id="af_go">Scan now</button>
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="af_auto" checked style="width:auto"> auto-refresh</label>
+<label style="flex-direction:row;align-items:center"><input type="checkbox" id="af_skip1" checked style="width:auto"> ignore the 9:15 candle for the big-volume rule</label>
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="af_any" style="width:auto"> ignore market hours</label></div>
 <div class="st" id="af_status">Tap Scan now after 9:35 AM IST.</div>
-<div class="st">Bullish: the fast EMA has stayed above the slow EMA on every completed 5-minute candle today (EMAs warmed up with the previous session), the live price is above VWAP, at least the set % of today's completed candles (default 80%) closed above VWAP, the average volume of all completed 5-minute candles today is at least the set multiple of the average 5-minute volume of the past days set in the "Average over last (days)" box (default 7), at least one candle today traded more than the set volume, and the opening gap is within the set %. Bearish is the reverse: fast EMA below slow EMA all day, the live price below VWAP and at least the set % of candles closed below VWAP. The page scans a few seconds after each 5-minute candle closes, and no new scans run after the cut-off time (default 1:00 PM).</div>
+<div class="st">Bullish: the fast EMA has stayed above the slow EMA on every completed 5-minute candle today (EMAs warmed up with the previous session), the live price is above VWAP, at least the set % of today's completed candles (default 80%) closed above VWAP, the average volume of all completed 5-minute candles today is at least the set multiple of the average 5-minute volume of the past days set in the "Average over last (days)" box (default 7), at least one candle today (the 9:15 opening candle is ignored when the box is ticked) traded more than the set volume, and the opening gap is within the set %. Bearish is the reverse: fast EMA below slow EMA all day, the live price below VWAP and at least the set % of candles closed below VWAP. The page scans a few seconds after each 5-minute candle closes, and no new scans run after the cut-off time (default 1:00 PM).</div>
 </div>
 <div class="g2">
 <div><h2>F&amp;O <span class="st" id="af_c_fno"></span></h2>
@@ -583,7 +584,9 @@ let afBusy=false;
 function afAnalyze(td,w,P,side,ltp){
   const sg=side==="bull"?1:-1,cd=td.filter(x=>new Date(x[0]).getTime()+3e5<=Date.now());
   if(cd.length<4)return null;
-  const L=cd.length-1,last=cd[L],mx=Math.max(...cd.map(x=>x[5]));
+  const L=cd.length-1,last=cd[L],cv=P.skip1?cd.filter(x=>String(x[0]).slice(11,16)!=="09:15"):cd;
+  if(!cv.length)return null;
+  const mx=Math.max(...cv.map(x=>x[5]));
   if(mx<=P.vmin)return null;
   const wc=w.c.map(x=>x[4]),base=wc.length,all=wc.concat(cd.map(x=>x[4])),f=ema(all,P.f),m=ema(all,P.m);
   for(let i=0;i<=L;i++)if(sg*(f[base+i]-m[base+i])<=0)return null;
@@ -598,11 +601,11 @@ function afAnalyze(td,w,P,side,ltp){
   if(vr<P.vx)return null;
   const spread=sg*(f[base+L]-m[base+L])/m[base+L]*100,dist=sg*(ltp/vwap-1)*100;
   const t=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(new Date(last[0]).getTime()+3e5));
-  return{side,score:Math.round(Math.min(vr/6,1)*40+Math.min(spread/0.5,1)*20+Math.min(dist,1)*20+Math.min(mx/(P.vmin*5),1)*20),vr,avgT,vwap,hold,avgN,mx,spread,dist,t,n:L+1,f:P.f,m:P.m,days:dates.length};
+  return{side,score:Math.round(Math.min(vr/6,1)*40+Math.min(spread/0.5,1)*20+Math.min(dist,1)*20+Math.min(mx/(P.vmin*5),1)*20),vr,avgT,vwap,hold,avgN,mx,skip1:P.skip1,spread,dist,t,n:L+1,f:P.f,m:P.m,days:dates.length};
 }
 function afCard(r){const a=r.a,b=a.side==="bull";return `<div class="c ${b?"bull":"bear"}"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${a.score}</span></div>
 <div>₹${r.ltp.toFixed(2)} · day ${f2(r.chg)} · latest candle closed ${a.t}</div>
-<div class="m">${a.f} EMA ${b?"above":"below"} ${a.m} EMA on all ${a.n} candles today (gap ${a.spread.toFixed(2)}%) · live price ${a.dist.toFixed(2)}% ${b?"above":"below"} VWAP ₹${a.vwap.toFixed(2)}, ${Math.round(a.hold)}% of today's candles closed ${b?"above":"below"} VWAP · average volume of today's ${a.n} completed candles ${Math.round(a.avgT).toLocaleString("en-IN")} = ${a.vr.toFixed(1)}x the ${a.days}-day average of ${Math.round(a.avgN).toLocaleString("en-IN")} · biggest candle today ${Math.round(a.mx).toLocaleString("en-IN")}</div></div>`}
+<div class="m">${a.f} EMA ${b?"above":"below"} ${a.m} EMA on all ${a.n} candles today (gap ${a.spread.toFixed(2)}%) · live price ${a.dist.toFixed(2)}% ${b?"above":"below"} VWAP ₹${a.vwap.toFixed(2)}, ${Math.round(a.hold)}% of today's candles closed ${b?"above":"below"} VWAP · average volume of today's ${a.n} completed candles ${Math.round(a.avgT).toLocaleString("en-IN")} = ${a.vr.toFixed(1)}x the ${a.days}-day average of ${Math.round(a.avgN).toLocaleString("en-IN")} · biggest candle ${a.skip1?"after the opening candle":"today"} ${Math.round(a.mx).toLocaleString("en-IN")}</div></div>`}
 function afLoad(){const d=new Date().toDateString();try{const c=JSON.parse(LS.g("ow_seen_af")||"null");if(c&&c.d===d)return c}catch(e){}return{d,items:{}}}
 function afRenderSeen(seen,live){
   const all=Object.entries(seen.items).sort((x,y)=>y[1].ts-x[1].ts);
@@ -623,8 +626,8 @@ async function afScan(){
       if(mins<575){$("af_status").textContent="Wait until 9:35 AM IST, when 4 five-minute candles have closed.";return}
       if(mins>cutMins($("af_cut").value)){$("af_status").textContent="Past the "+cutTxt($("af_cut").value)+" cut-off, so no new signals. The lists above are the last scan. Tick 'ignore market hours' to scan anyway.";return}}
     const g=i=>+$(i).value;
-    const P={f:Math.max(2,Math.round(g("af_f"))||5),m:Math.max(2,Math.round(g("af_m"))||9),vx:g("af_vx")||0,days:Math.min(10,Math.max(3,Math.round(g("af_days"))||7)),vmin:g("af_vmin")||0,hold:g("af_hold")||0};
-    const gapMax=g("af_gap")||5,minP=g("af_minp"),topn=g("af_topn")||3;
+    const P={f:Math.max(2,Math.round(g("af_f"))||5),m:Math.max(2,Math.round(g("af_m"))||9),vx:g("af_vx")||0,days:Math.min(10,Math.max(3,Math.round(g("af_days"))||7)),vmin:g("af_vmin")||0,hold:g("af_hold")||0,skip1:$("af_skip1").checked};
+    const gapMax=g("af_gap")||5,minP=g("af_minp"),topn=g("af_topn")||10;
     const inst=await instruments(),eq=inst.eq;
     const U={fno:new Set(inst.fno),n5:new Set(parseList($("n5").value).filter(s=>eq[s]))};
     $("af_c_fno").textContent="("+U.fno.size+" scanned)";$("af_c_n5").textContent="("+U.n5.size+" scanned"+(U.n5.size?"":" - load the Nifty 500 list")+")";
