@@ -262,7 +262,7 @@ function analyze(c,side,q,wc,hist){
   const P=periods(),W=(wc||[]).length,all=(wc||[]).map(x=>x[4]).concat(cl),sl=a=>a.slice(W);
   const eF=sl(ema(all,P.f)),eM=sl(ema(all,P.m)),eS=sl(ema(all,P.s)),eT=sl(ema(all,P.t)),l=n-1;
   let pv=0,vv=0;c.forEach(x=>{pv+=(x[2]+x[3]+x[4])/3*x[5];vv+=x[5]});
-  const vwap=vv?pv/vv:cl[l],L=Math.min(6,n),LB=Math.min(12,n);let ok=0,br=0;
+  const vwap=vv?pv/vv:cl[l],L=Math.min(6,n),LB=Math.min(6,n);let ok=0,br=0;
   for(let i=n-L;i<n;i++)if(s*(cl[i]-eT[i])>0)ok++;
   for(let i=n-LB;i<n;i++)if(s*(cl[i]-eS[i])<0)br++;
   const pers=ok/L,px=q.ltp;
