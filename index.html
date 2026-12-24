@@ -37,7 +37,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <button class="s" id="al_test" style="padding:6px 10px">Test alert</button></div>
 <div class="st" id="sstatus"></div>
 </div>
-<div class="tabs"><button id="tb_i">Intraday</button><button id="tb_b">Breakout</button><button id="tb_s">Swing (4H)</button><button id="tb_l">Log</button></div>
+<div class="tabs"><button id="tb_i">Intraday</button><button id="tb_b">Breakout</button><button id="tb_s">Swing (4H)</button><button id="tb_n">NW SCANNER</button><button id="tb_l">Log</button></div>
 <div id="tab_i">
 <div class="box">
 <div class="row">
@@ -150,6 +150,37 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <div class="g2">
 <div><h3>F&amp;O <span class="st" id="sw_sc_fno"></span></h3><div id="sw_seen_fno"></div></div>
 <div><h3>Nifty 500 <span class="st" id="sw_sc_n5"></span></h3><div id="sw_seen_n5"></div></div>
+</div>
+</div>
+<div id="tab_n" class="sw" hidden>
+<div class="box">
+<div class="row">
+<label>Timeframe (minutes)<select id="nw_tf" style="background:#0e141b;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px"><option value="1">1</option><option value="3">3</option><option value="5" selected>5</option><option value="10">10</option><option value="15">15</option><option value="30">30</option><option value="60">60</option></select></label>
+<label>Bandwidth<input id="nw_h" type="number" step="0.5" value="10"></label>
+<label>Multiplier<input id="nw_m" type="number" step="0.1" value="0.5"></label>
+<label>Fast EMA<input id="nw_f" type="number" value="9"></label>
+<label>Slow EMA<input id="nw_s" type="number" value="21"></label>
+<label>Volume: compare with last (days)<input id="nw_days" type="number" min="3" max="10" value="7"></label>
+<label>Volume so far vs average (x, must be above)<input id="nw_vx" type="number" step="0.1" value="1"></label>
+<label>First filter: price within % of VWAP<input id="nw_pv" type="number" step="0.1" value="1.5"></label>
+<label>Min price<input id="nw_minp" type="number" value="50"></label>
+<label>Show top (each list)<input id="nw_topn" type="number" value="10"></label>
+<label>Auto-refresh delay after candle close (sec)<input id="nw_dly" type="number" min="3" max="120" value="10"></label>
+</div>
+<div class="row"><button id="nw_go">Scan now</button>
+<label style="flex-direction:row;align-items:center"><input type="checkbox" id="nw_auto" checked style="width:auto"> auto-refresh</label>
+<label style="flex-direction:row;align-items:center"><input type="checkbox" id="nw_any" style="width:auto"> ignore market hours</label></div>
+<div class="st" id="nw_status">Tap Scan now. Choose the timeframe first; the page rescans just after each candle of that timeframe closes.</div>
+<div class="row"><button class="s" data-hw="hw_n">How it works</button></div>
+<div class="st" id="hw_n" hidden>Bullish: the fast EMA is above the slow EMA, the latest completed candle closes below the lower band of the Nadaraya-Watson Envelope (source close, bandwidth 10, multiplier 0.5), the price (that candle's close) is above VWAP, and the volume traded so far today is above the average volume at the same time of day over the last 7 days. Bearish is the reverse: fast EMA below slow EMA, the candle closes above the upper band, the price is below VWAP, and the same volume rule. The envelope is the non-repainting version: a Gaussian-weighted average of past closes, with bands set by the mean absolute error of the last 499 candles times the multiplier. EMAs and the envelope are warmed up with the previous sessions' candles of the same timeframe. To save requests, only stocks whose price is within the set % of VWAP on the correct side are checked in detail, up to 100 per side.</div>
+</div>
+<div class="g2">
+<div><h2>F&amp;O <span class="st" id="nw_c_fno"></span></h2>
+<h3>Bullish</h3><div id="nw_fno_bull"></div>
+<h3>Bearish</h3><div id="nw_fno_bear"></div></div>
+<div><h2>Nifty 500 <span class="st" id="nw_c_n5"></span></h2>
+<h3>Bullish</h3><div id="nw_n5_bull"></div>
+<h3>Bearish</h3><div id="nw_n5_bear"></div></div>
 </div>
 </div>
 <div id="tab_l" class="sw" hidden>
@@ -648,9 +679,99 @@ function cutMins(v){const m=/^(\d{1,2}):(\d{2})/.exec(v||"");return m?+m[1]*60+ 
 function cutTxt(v){const c=cutMins(v),h=Math.floor(c/60);return (h>12?h-12:h)+":"+String(c%60).padStart(2,"0")+" "+(h>=12?"PM":"AM")}
 function boNextDelay(now,dlySec){return 300000-(now%300000)+dlySec*1000}
 (function bloop(){setTimeout(()=>{if(TAB==="b"&&!boBusy&&$("bo_auto").checked&&$("tok").value.trim())boScan();bloop()},boNextDelay(Date.now(),Math.min(120,Math.max(3,+$("bo_dly").value||10))))})();
-let TAB=["i","b","s","l"].includes(LS.g("ow_tab"))?LS.g("ow_tab"):"i";
-function showTab(t){TAB=t;LS.s("ow_tab",t);for(const x of ["i","b","s","l"]){$("tab_"+x).hidden=t!==x;$("tb_"+x).className=t===x?"on":""}if(t==="l")logRender();}
-$("tb_i").onclick=()=>showTab("i");$("tb_b").onclick=()=>showTab("b");$("tb_s").onclick=()=>showTab("s");$("tb_l").onclick=()=>showTab("l");document.querySelectorAll("[data-hw]").forEach(b=>{b.onclick=()=>{const t=$(b.dataset.hw);t.hidden=!t.hidden;b.textContent=t.hidden?"How it works":"Hide details"}});
+// ---- NW scanner (Nadaraya-Watson envelope, adjustable timeframe) ----
+let nwBusy=false;const NWH={},NWT={};
+async function nwHist(key,tf){
+  const k=key+"|"+tf,d0=istDate(0);if(NWH[k]&&NWH[k].d===d0)return NWH[k].c;
+  const back=tf<=3?16:(tf<=15?28:85);let c=[];
+  try{const d=await jget("https://api.upstox.com/v3/historical-candle/"+encodeURIComponent(key)+"/minutes/"+tf+"/"+istDate(-1)+"/"+istDate(-back));
+    c=(d.data.candles||[]).filter(x=>String(x[0]).slice(0,10)<d0).reverse()}catch(e){c=[]}
+  NWH[k]={d:d0,c};return c;
+}
+async function nwToday(key,tf){
+  const k=key+"|"+tf,t=Date.now();if(NWT[k]&&t-NWT[k].t<25000)return NWT[k].c;
+  const d=await jget("https://api.upstox.com/v3/historical-candle/intraday/"+encodeURIComponent(key)+"/minutes/"+tf);
+  const c=(d.data.candles||[]).slice().reverse();NWT[k]={t,c};return c;
+}
+function nweBands(src,h,mult){
+  const n=src.length,K=Math.min(Math.ceil(h*6),n),w=Array.from({length:K},(_,k)=>Math.exp(-(k*k)/(2*h*h)));
+  const M=Math.min(n,499),y=[];
+  for(let t=n-M;t<n;t++){let num=0,den=0;for(let k=0;k<K&&t-k>=0;k++){num+=src[t-k]*w[k];den+=w[k]}y.push(num/den)}
+  let s=0;for(let a=0;a<M;a++)s+=Math.abs(src[n-M+a]-y[a]);
+  const mae=s/M*mult,mid=y[M-1];
+  return{mid,upper:mid+mae,lower:mid-mae,mae};
+}
+function nwAnalyze(td,hist,side,tf,P){
+  const sg=side==="bull"?1:-1,cd=td.filter(x=>new Date(x[0]).getTime()+tf*60000<=Date.now());
+  if(!cd.length)return null;
+  const hs=hist.slice(-800),closes=hs.map(x=>x[4]).concat(cd.map(x=>x[4])),base=hs.length,L=cd.length-1,i=base+L,close=cd[L][4];
+  if(closes.length<60)return null;
+  const e1=ema(closes,P.f),e2=ema(closes,P.s);
+  if(sg*(e1[i]-e2[i])<=0)return null;
+  let pv=0,vv=0;cd.forEach(x=>{pv+=(x[2]+x[3]+x[4])/3*x[5];vv+=x[5]});
+  const vwap=vv?pv/vv:null;if(vwap===null||sg*(close-vwap)<=0)return null;
+  const dv=timeVolX(cd,{h:hist},P.days);if(!dv||dv.vx<=P.vx)return null;
+  const b=nweBands(closes,P.h,P.m);
+  const out=sg>0?b.lower-close:close-b.upper;if(out<=0)return null;
+  const dev=out/close*100,gap=sg*(e1[i]/e2[i]-1)*100,dvw=sg*(close/vwap-1)*100;
+  const t=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(new Date(cd[L][0]).getTime()+tf*60000));
+  return{side,score:Math.round(Math.min(dev/0.5,1)*35+Math.min(dv.vx/3,1)*25+Math.min(gap/0.5,1)*20+Math.min(Math.max(dvw,0)/1,1)*20),vx:dv.vx,days:dv.n,close,band:sg>0?b.lower:b.upper,mid:b.mid,dev,gap,dvw,vwap,e1:e1[i],e2:e2[i],t};
+}
+function nwCard(r){const a=r.a,b=a.side==="bull";return `<div class="c ${b?"bull":"bear"}"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${a.score}</span></div>
+<div>₹${r.ltp.toFixed(2)} · day ${f2(r.chg)} · candle closed ${a.t}</div>
+<div class="m">Close ₹${a.close.toFixed(2)} is ${a.dev.toFixed(2)}% ${b?"below the lower":"above the upper"} envelope band ₹${a.band.toFixed(2)} (envelope middle ₹${a.mid.toFixed(2)}) · ${NWP.f} EMA ${a.e1.toFixed(2)} ${b?"above":"below"} ${NWP.s} EMA ${a.e2.toFixed(2)} · close ${a.dvw.toFixed(2)}% ${b?"above":"below"} VWAP ₹${a.vwap.toFixed(2)} · volume so far ${a.vx.toFixed(1)}x the same-time average of the last ${a.days} days</div></div>`}
+let NWP={f:9,s:21};
+async function nwScan(){
+  if(nwBusy)return;nwBusy=true;$("nw_go").disabled=true;
+  try{
+    if(!$("tok").value.trim()){$("nw_status").textContent="Token needed.";return}
+    LS.s("ow_tok",$("tok").value.trim());LS.s("ow_n5",$("n5").value);
+    const mins=istMins();
+    if(!$("nw_any").checked&&(mins<560||mins>930)){$("nw_status").textContent="Outside the scan window (9:20 to 15:30 IST). Tick 'ignore market hours' to scan anyway.";return}
+    const g=i=>+$(i).value,tf=+$("nw_tf").value||5;
+    const P={h:Math.max(1,g("nw_h")||10),m:g("nw_m")||0.5,f:Math.max(2,Math.round(g("nw_f"))||9),s:Math.max(2,Math.round(g("nw_s"))||21),days:Math.min(10,Math.max(3,Math.round(g("nw_days"))||7)),vx:g("nw_vx")||0};NWP=P;
+    const pv=g("nw_pv")||1.5,minP=g("nw_minp"),topn=g("nw_topn")||10;
+    const inst=await instruments(),eq=inst.eq;
+    const U={fno:new Set(inst.fno),n5:new Set(parseList($("n5").value).filter(s=>eq[s]))};
+    $("nw_c_fno").textContent="("+U.fno.size+" scanned)";$("nw_c_n5").textContent="("+U.n5.size+" scanned"+(U.n5.size?"":" - load the Nifty 500 list")+")";
+    const syms=[...new Set([...U.fno,...U.n5])];
+    $("nw_status").textContent="Fetching quotes...";
+    const keys=syms.map(s=>eq[s]),q={};
+    for(let i=0;i<keys.length;i+=100)Object.assign(q,(await jget("https://api.upstox.com/v2/market-quote/quotes?instrument_key="+encodeURIComponent(keys.slice(i,i+100).join(",")))).data||{});
+    const bullL=[],bearL=[];
+    for(const k in q){
+      const x=q[k],o=x.ohlc;if(!o)continue;
+      const ltp=x.last_price,prev=ltp-x.net_change;if(ltp<minP)continue;
+      const vw=x.average_price>0?x.average_price:undefined;
+      const r={sym:k.split(":")[1],key:x.instrument_token,ltp,chg:x.net_change/prev*100,dist:vw===undefined?99:Math.abs(ltp/vw-1)*100};
+      if(vw===undefined){bullL.push(r);bearL.push(r)}
+      else if(ltp>vw&&r.dist<=pv)bullL.push(r);
+      else if(ltp<vw&&r.dist<=pv)bearL.push(r);
+    }
+    bullL.sort((a,b)=>a.dist-b.dist);bearL.sort((a,b)=>a.dist-b.dist);
+    const cand=[...bullL.slice(0,100).map(r=>({r,side:"bull"})),...bearL.slice(0,100).map(r=>({r,side:"bear"}))],work=cand.slice();
+    const res={fno_bull:[],fno_bear:[],n5_bull:[],n5_bear:[]};let done=0,fail=0,firstErr="";
+    const worker=async()=>{while(work.length){const it=work.shift(),r=it.r;
+      try{const td=await nwToday(r.key,tf),hist=await nwHist(r.key,tf),a=nwAnalyze(td,hist,it.side,tf,P);
+        if(a){const o={...r,a};if(U.fno.has(r.sym))res["fno_"+it.side].push(o);if(U.n5.has(r.sym))res["n5_"+it.side].push(o)}}
+      catch(e){fail++;if(!firstErr)firstErr=e.message}
+      done++;if(done%10===0)$("nw_status").textContent="Checking "+tf+"-minute candles: "+done+" of "+cand.length+"...";await wait(600)}};
+    await Promise.all(Array.from({length:4},worker));
+    if(cand.length&&fail>cand.length*0.5)throw new Error("Most chart requests failed: "+firstErr);
+    for(const k in res){
+      const L=res[k].sort((x,y)=>y.a.score-x.a.score).slice(0,topn);
+      $("nw_"+k).innerHTML=L.length?L.map(nwCard).join(""):'<div class="empty">No stocks meet all conditions right now.</div>'}
+    $("nw_status").textContent="Updated "+new Date().toLocaleTimeString()+" · "+tf+"-minute candles · "+cand.length+" stocks checked in detail"+(fail?" ("+fail+" failed)":"");
+  }catch(e){$("nw_status").textContent="Error: "+e.message}
+  finally{nwBusy=false;$("nw_go").disabled=false}
+}
+$("nw_go").onclick=nwScan;
+function tfDelay(now,tf,dly){const tfMs=tf*60000,off=(now+19800000)%86400000-(9*60+15)*60000,el=((off%tfMs)+tfMs)%tfMs;return tfMs-el+dly*1000}
+(function nloop(){setTimeout(()=>{if(TAB==="n"&&!nwBusy&&$("nw_auto").checked&&$("tok").value.trim())nwScan();nloop()},tfDelay(Date.now(),+$("nw_tf").value||5,Math.min(120,Math.max(3,+$("nw_dly").value||10))))})();
+
+let TAB=["i","b","s","n","l"].includes(LS.g("ow_tab"))?LS.g("ow_tab"):"i";
+function showTab(t){TAB=t;LS.s("ow_tab",t);for(const x of ["i","b","s","n","l"]){$("tab_"+x).hidden=t!==x;$("tb_"+x).className=t===x?"on":""}if(t==="l")logRender();}
+$("tb_i").onclick=()=>showTab("i");$("tb_b").onclick=()=>showTab("b");$("tb_s").onclick=()=>showTab("s");$("tb_n").onclick=()=>showTab("n");$("tb_l").onclick=()=>showTab("l");document.querySelectorAll("[data-hw]").forEach(b=>{b.onclick=()=>{const t=$(b.dataset.hw);t.hidden=!t.hidden;b.textContent=t.hidden?"How it works":"Hide details"}});
 showTab(TAB);
 </script>
 </body></html>
