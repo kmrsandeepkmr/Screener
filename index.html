@@ -158,6 +158,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label>Timeframe (minutes)<select id="nw_tf" style="background:#0e141b;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px"><option value="1">1</option><option value="3">3</option><option value="5" selected>5</option><option value="10">10</option><option value="15">15</option><option value="30">30</option><option value="60">60</option></select></label>
 <label>Bandwidth<input id="nw_h" type="number" step="0.5" value="10"></label>
 <label>Multiplier<input id="nw_m" type="number" step="0.1" value="0.5"></label>
+<label>Envelope form<select id="nw_rp" style="background:#0e141b;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px"><option value="1" selected>Repainting</option><option value="0">Non-repainting</option></select></label>
 <label>Fast EMA<input id="nw_f" type="number" value="9"></label>
 <label>Slow EMA<input id="nw_s" type="number" value="21"></label>
 <label>Volume: compare with last (days)<input id="nw_days" type="number" min="3" max="10" value="7"></label>
@@ -172,7 +173,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="nw_any" style="width:auto"> ignore market hours</label></div>
 <div class="st" id="nw_status">Tap Scan now. Choose the timeframe first; the page rescans just after each candle of that timeframe closes.</div>
 <div class="row"><button class="s" data-hw="hw_n">How it works</button></div>
-<div class="st" id="hw_n" hidden>Bullish: the fast EMA is above the slow EMA, the latest completed candle closes below the lower band of the Nadaraya-Watson Envelope (source close, bandwidth 10, multiplier 0.5), the price (that candle's close) is above VWAP, and the volume traded so far today is above the average volume at the same time of day over the last 7 days. Bearish is the reverse: fast EMA below slow EMA, the candle closes above the upper band, the price is below VWAP, and the same volume rule. The envelope is the non-repainting version: a Gaussian-weighted average of past closes, with bands set by the mean absolute error of the last 499 candles times the multiplier. EMAs and the envelope are warmed up with the previous sessions' candles of the same timeframe. To save requests, only stocks whose price is within the set % of VWAP on the correct side are checked in detail, up to 100 per side.</div>
+<div class="st" id="hw_n" hidden>Bullish: the fast EMA is above the slow EMA, the latest completed candle closes below the lower band of the Nadaraya-Watson Envelope (source close, bandwidth 10, multiplier 0.5), the price (that candle's close) is above VWAP, and the volume traded so far today is above the average volume at the same time of day over the last 7 days. Bearish is the reverse: fast EMA below slow EMA, the candle closes above the upper band, the price is below VWAP, and the same volume rule. The envelope form is selectable. Repainting (default): the last 500 candles are smoothed with a Gaussian kernel that looks at candles on both sides, and the band width is the mean absolute error of that smooth line times the multiplier, so past values shift as new candles arrive. Non-repainting: each point uses only the current and earlier candles. For the latest candle the middle line is the same in both forms, and only the band width differs. EMAs and the envelope are warmed up with the previous sessions' candles of the same timeframe. To save requests, only stocks whose price is within the set % of VWAP on the correct side are checked in detail, up to 100 per side.</div>
 </div>
 <div class="g2">
 <div><h2>F&amp;O <span class="st" id="nw_c_fno"></span></h2>
@@ -693,12 +694,28 @@ async function nwToday(key,tf){
   const d=await jget("https://api.upstox.com/v3/historical-candle/intraday/"+encodeURIComponent(key)+"/minutes/"+tf);
   const c=(d.data.candles||[]).slice().reverse();NWT[k]={t,c};return c;
 }
-function nweBands(src,h,mult){
-  const n=src.length,K=Math.min(Math.ceil(h*6),n),w=Array.from({length:K},(_,k)=>Math.exp(-(k*k)/(2*h*h)));
+function nweBands(src,h,mult,rp){
+  const n=src.length;
+  if(rp){
+    // Repainting form: the last up to 500 candles are smoothed with a two-sided Gaussian kernel,
+    // and the band width is the mean absolute error of that fit times the multiplier.
+    const M=Math.min(n,500),s=[];for(let i=0;i<M;i++)s.push(src[n-1-i]);   // s[0] is the latest candle
+    const K0=Math.max(10,Math.ceil(h*6)),w=Array.from({length:K0+1},(_,k)=>Math.exp(-(k*k)/(2*h*h)));
+    let sae=0,mid=0;
+    for(let i=0;i<M;i++){
+      let num=0,den=0;
+      for(let j=Math.max(0,i-K0);j<=Math.min(M-1,i+K0);j++){const ww=w[Math.abs(i-j)];num+=s[j]*ww;den+=ww}
+      const y=num/den;if(i===0)mid=y;
+      sae+=Math.abs(s[i]-y);
+    }
+    const mae=M>1?sae/(M-1)*mult:0;
+    return{mid,upper:mid+mae,lower:mid-mae,mae};
+  }
+  const K=Math.min(Math.ceil(h*6),n),w=Array.from({length:K},(_,k)=>Math.exp(-(k*k)/(2*h*h)));
   const M=Math.min(n,499),y=[];
   for(let t=n-M;t<n;t++){let num=0,den=0;for(let k=0;k<K&&t-k>=0;k++){num+=src[t-k]*w[k];den+=w[k]}y.push(num/den)}
-  let s=0;for(let a=0;a<M;a++)s+=Math.abs(src[n-M+a]-y[a]);
-  const mae=s/M*mult,mid=y[M-1];
+  let sum=0;for(let a2=0;a2<M;a2++)sum+=Math.abs(src[n-M+a2]-y[a2]);
+  const mae=sum/M*mult,mid=y[M-1];
   return{mid,upper:mid+mae,lower:mid-mae,mae};
 }
 function nwAnalyze(td,hist,side,tf,P){
@@ -711,7 +728,7 @@ function nwAnalyze(td,hist,side,tf,P){
   let pv=0,vv=0;cd.forEach(x=>{pv+=(x[2]+x[3]+x[4])/3*x[5];vv+=x[5]});
   const vwap=vv?pv/vv:null;if(vwap===null||sg*(close-vwap)<=0)return null;
   const dv=timeVolX(cd,{h:hist},P.days);if(!dv||dv.vx<=P.vx)return null;
-  const b=nweBands(closes,P.h,P.m);
+  const b=nweBands(closes,P.h,P.m,P.rp);
   const out=sg>0?b.lower-close:close-b.upper;if(out<=0)return null;
   const dev=out/close*100,gap=sg*(e1[i]/e2[i]-1)*100,dvw=sg*(close/vwap-1)*100;
   const t=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(new Date(cd[L][0]).getTime()+tf*60000));
@@ -729,7 +746,7 @@ async function nwScan(){
     const mins=istMins();
     if(!$("nw_any").checked&&(mins<560||mins>930)){$("nw_status").textContent="Outside the scan window (9:20 to 15:30 IST). Tick 'ignore market hours' to scan anyway.";return}
     const g=i=>+$(i).value,tf=+$("nw_tf").value||5;
-    const P={h:Math.max(1,g("nw_h")||10),m:g("nw_m")||0.5,f:Math.max(2,Math.round(g("nw_f"))||9),s:Math.max(2,Math.round(g("nw_s"))||21),days:Math.min(10,Math.max(3,Math.round(g("nw_days"))||7)),vx:g("nw_vx")||0};NWP=P;
+    const P={h:Math.max(1,g("nw_h")||10),m:g("nw_m")||0.5,rp:$("nw_rp").value==="1",f:Math.max(2,Math.round(g("nw_f"))||9),s:Math.max(2,Math.round(g("nw_s"))||21),days:Math.min(10,Math.max(3,Math.round(g("nw_days"))||7)),vx:g("nw_vx")||0};NWP=P;
     const pv=g("nw_pv")||1.5,minP=g("nw_minp"),topn=g("nw_topn")||10;
     const inst=await instruments(),eq=inst.eq;
     const U={fno:new Set(inst.fno),n5:new Set(parseList($("n5").value).filter(s=>eq[s]))};
