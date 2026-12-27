@@ -45,7 +45,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label>Slow EMA<input id="iv_s" type="number" value="21"></label>
 <label>EMA for the candle check<input id="iv_e" type="number" value="9"></label>
 <label>Latest candles beyond that EMA<input id="iv_n" type="number" min="1" max="20" value="6"></label>
-<label>Within % of day high/low<input id="iv_tol" type="number" step="0.1" value="0.3"></label>
+<label>Within % above or below the earlier day high/low<input id="iv_tol" type="number" step="0.1" value="0.3"></label>
 <label>Min candle volume<input id="iv_vol" type="number" step="1000" value="10000"></label>
 <label>Max 1st candle move % (low to high for bullish, high to low for bearish)<input id="iv_r1" type="number" step="0.5" value="2"></label>
 <label>Max % move from previous close<input id="iv_mv" type="number" step="0.5" value="10"></label>
@@ -61,7 +61,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 <label style="flex-direction:row;align-items:center"><input type="checkbox" id="iv_nifty" checked style="width:auto"> check Nifty trend</label>
 </div>
 <div class="row"><button class="s" data-hw="hw_i">How it works</button></div>
-<div class="st" id="hw_i" hidden>Bullish: on the 5-minute chart the 9 EMA is above the 21 EMA, the latest 6 candles all closed above the 9 EMA, the latest closed candle closed within 0.3% of the day's high and traded more than 10,000 shares, it closed above VWAP, the 1st candle of the day moved no more than 2% from its low to its high, and the stock is not more than 10% above the previous close. Bearish is the exact reverse: 9 EMA below 21 EMA, the latest 6 candles closed below the 9 EMA, the latest closed candle is within 0.3% of the day's low with the same volume, it closed below VWAP, the 1st candle of the day moved no more than 2% from its high to its low, and the stock is not more than 10% below the previous close. Every number can be changed in the boxes. EMAs are warmed up with the previous session, so the latest 6 candles can include candles from the previous session early in the day. The Nifty check lets the bullish list run only when the Nifty 50 live price is above its previous close and its VWAP (Nifty futures VWAP when available), and the bearish list only when it is below both; untick the box to run both. Each list is sorted by the option you pick: day volume, or the size of the day's % move. The page scans a few seconds after each 5-minute candle closes.</div>
+<div class="st" id="hw_i" hidden>Bullish: on the 5-minute chart the 9 EMA is above the 21 EMA, the latest 6 candles all closed above the 9 EMA, the latest closed candle closed within 0.3% (above or below) of the earlier day high, meaning the highest high of the closed candles before it, and traded more than 10,000 shares, it closed above VWAP, the 1st candle of the day moved no more than 2% from its low to its high, and the stock is not more than 10% above the previous close. Bearish is the exact reverse: 9 EMA below 21 EMA, the latest 6 candles closed below the 9 EMA, the latest closed candle closed within 0.3% (above or below) of the earlier day low with the same volume, it closed below VWAP, the 1st candle of the day moved no more than 2% from its high to its low, and the stock is not more than 10% below the previous close. The running candle is never used for the day high or low. Every number can be changed in the boxes. EMAs are warmed up with the previous session, so the latest 6 candles can include candles from the previous session early in the day. The Nifty check lets the bullish list run only when the Nifty 50 live price is above its previous close and its VWAP (Nifty futures VWAP when available), and the bearish list only when it is below both; untick the box to run both. Each list is sorted by the option you pick: day volume, or the size of the day's % move. The page scans a few seconds after each 5-minute candle closes.</div>
 <div class="st" id="status">Enter token and tap Scan now.</div>
 <div class="st" id="i_mkt"></div>
 </div>
@@ -117,7 +117,7 @@ button{background:#1d4ed8;border:0;font-weight:600}button.s{background:#334155}
 </div>
 <div class="row"><button id="sw_go">Scan now</button></div>
 <div class="row"><button class="s" data-hw="hw_s">How it works</button></div>
-<div class="st" id="hw_s" hidden>Daily chart, using today's live price as the current day candle. Breakout scan: today's close is above the highest high of the previous 4 weeks (20 trading days), and above its 21 EMA, with high volume: today's volume, scaled up to a full day when the market is open (it is not used before about 9:50), is above 1.5 times the average daily volume of the previous 20 days. Keep on radar scan: the price is within 3% above or 3% below the highest high of the previous 4 weeks, the whole 4-week range from the lowest low to the highest high is no more than 10% (so the stock has been moving sideways), and the price is above its 21 EMA. A stock that is up to 3% above its 4-week high can appear here as well as in the Breakout scan. The number of weeks, the volume multiple, the EMA, the 3% and the 10% can be changed. A full scan takes a minute or two.</div>
+<div class="st" id="hw_s" hidden>Daily chart, using today's live price as the current day candle. Breakout scan: today's close is above the highest high of the previous 4 weeks (20 trading days), and above its 21 EMA, with high volume: today's volume, scaled up to a full day when the market is open (it is not used before about 9:50), is above 1.5 times the average daily volume of the previous 20 days. Keep on radar scan: the price is within 3% above or 3% below the highest high of the previous 4 weeks, the whole 4-week range from the lowest low to the highest high is no more than 10% (so the stock has been moving sideways), and the price is above its 21 EMA. A stock appears here only while its breakout is still pending, meaning it has not qualified for the Breakout scan: it is still below the 4-week high, or it is above it without the high volume yet. Once it qualifies it moves to the Breakout scan. The number of weeks, the volume multiple, the EMA, the 3% and the 10% can be changed. A full scan takes a minute or two.</div>
 <div class="st" id="sw_status">Tap Scan now. A full scan takes a minute or two.</div>
 </div>
 <h2>Breakout scan</h2>
@@ -281,18 +281,19 @@ function ivAnalyze(td,w,side,q,P){
   for(let k=0;k<P.n;k++)if(sg*(all[n-1-k]-et[n-1-k])<=0)return null;
   const f0=td[0];if(String(f0[0]).slice(11,16)!=="09:15")return null;
   const r1=sg>0?(f0[2]-f0[3])/f0[3]*100:(f0[2]-f0[3])/f0[2]*100;if(r1>P.r1)return null;
-  const dh=Math.max(...cd.map(x=>x[2])),dl=Math.min(...cd.map(x=>x[3]));
-  if(sg>0?close<dh*(1-P.tol/100):close>dl*(1+P.tol/100))return null;
+  const pre=cd.slice(0,L);if(!pre.length)return null;
+  const dh=Math.max(...pre.map(x=>x[2])),dl=Math.min(...pre.map(x=>x[3])),dist=(close/(sg>0?dh:dl)-1)*100;
+  if(Math.abs(dist)>P.tol)return null;
   if(last[5]<=P.vol)return null;
   let pv=0,vv=0;cd.forEach(x=>{pv+=(x[2]+x[3]+x[4])/3*x[5];vv+=x[5]});
   const vwap=vv?pv/vv:null;if(vwap===null||sg*(close-vwap)<=0)return null;
   const mv=(close/q.prev-1)*100;if(sg>0?mv>P.mv:mv<-P.mv)return null;
   const t=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(new Date(last[0]).getTime()+3e5));
-  return{side,r1,ef,es,gap:sg*(ef-es)/es*100,etv:et[n-1],close,dh,dl,near:sg>0?(dh-close)/dh*100:(close-dl)/dl*100,cvol:last[5],vwap,dvw:sg*(close/vwap-1)*100,mv,dvol:q.dvol,t};
+  return{side,r1,ef,es,gap:sg*(ef-es)/es*100,etv:et[n-1],close,dh,dl,dist,cvol:last[5],vwap,dvw:sg*(close/vwap-1)*100,mv,dvol:q.dvol,t};
 }
 function ivCard(r){const a=r.a,b=a.side==="bull";return `<div class="c ${b?"bull":"bear"}"><div class="top"><span class="sym">${r.sym}</span><span class="sc">${r.dvol>=1e5?(r.dvol/1e5).toFixed(1)+"L":Math.round(r.dvol)}</span></div>
 <div>₹${r.ltp.toFixed(2)} · day ${(r.chg>=0?"+":"")+r.chg.toFixed(2)}% · candle closed ${a.t}</div>
-<div class="m">${IVP.f} EMA ${a.gap.toFixed(2)}% ${b?"above":"below"} the ${IVP.s} EMA · last ${IVP.n} closes ${b?"above":"below"} the ${IVP.e} EMA (${a.etv.toFixed(2)}) · close ${a.near.toFixed(2)}% from the day ${b?"high":"low"} ₹${(b?a.dh:a.dl).toFixed(2)} · 1st candle moved ${a.r1.toFixed(2)}% · candle volume ${Math.round(a.cvol).toLocaleString("en-IN")} · close ${a.dvw.toFixed(2)}% ${b?"above":"below"} VWAP ₹${a.vwap.toFixed(2)} · ${a.mv>=0?"+":""}${a.mv.toFixed(2)}% from the previous close · day volume ${Math.round(r.dvol).toLocaleString("en-IN")}</div></div>`}
+<div class="m">${IVP.f} EMA ${a.gap.toFixed(2)}% ${b?"above":"below"} the ${IVP.s} EMA · last ${IVP.n} closes ${b?"above":"below"} the ${IVP.e} EMA (${a.etv.toFixed(2)}) · close ${Math.abs(a.dist).toFixed(2)}% ${a.dist>=0?"above":"below"} the earlier day ${b?"high":"low"} ₹${(b?a.dh:a.dl).toFixed(2)} · 1st candle moved ${a.r1.toFixed(2)}% · candle volume ${Math.round(a.cvol).toLocaleString("en-IN")} · close ${a.dvw.toFixed(2)}% ${b?"above":"below"} VWAP ₹${a.vwap.toFixed(2)} · ${a.mv>=0?"+":""}${a.mv.toFixed(2)}% from the previous close · day volume ${Math.round(r.dvol).toLocaleString("en-IN")}</div></div>`}
 let IVP={f:9,s:21,e:9,n:6};
 async function ivScan(){
   if(ivBusy)return;ivBusy=true;$("go").disabled=true;
@@ -389,7 +390,7 @@ function swAnalyze(c,P,frac){
     }
   }
   const dist=(close/hh-1)*100,hi4=Math.max(...hi.slice(l-W+1,l+1)),lo4=Math.min(...lo.slice(l-W+1,l+1)),range=(hi4-lo4)/lo4*100;
-  if(Math.abs(dist)<=P.rd&&range<=P.rm)out.rad={score:Math.round((1-Math.abs(dist)/(P.rd||1))*60+(1-range/(P.rm||1))*20+Math.min(Math.max(emaGap,0)/5,1)*20),dist,range,hi4,lo4,emaGap,hh,close};
+  if(!out.brk&&Math.abs(dist)<=P.rd&&range<=P.rm)out.rad={score:Math.round((1-Math.abs(dist)/(P.rd||1))*60+(1-range/(P.rm||1))*20+Math.min(Math.max(emaGap,0)/5,1)*20),dist,range,hi4,lo4,emaGap,hh,close};
   return out;
 }
 function swCard(r,kind){const a=r[kind];
